@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 
+from django.db.models import Count
 from django.utils import timezone
 
 from apps.accounts.models import User
@@ -214,6 +215,19 @@ def _days(n, lang):
     return f"{n} يوماً"
 
 
+def _recs(n, lang):
+    """"3 توصيات" / "3 recommendations", with Arabic number agreement."""
+    if lang == "en":
+        return f"{n} recommendation" if n == 1 else f"{n} recommendations"
+    if n == 1:
+        return "توصية واحدة"
+    if n == 2:
+        return "توصيتان"
+    if 3 <= n <= 10:
+        return f"{n} توصيات"
+    return f"{n} توصية"
+
+
 def _date(value, lang):
     if not value:
         return ""
@@ -359,10 +373,32 @@ _SIDES = {
 }
 _WAITING = r"waiting|awaiting|pending|with|بانتظار|تنتظر|لدى|عند"
 
+# "What are / list / show / all ..." directly before the noun, so a question
+# about the recommendations ("ما هي أسباب تأخر التوصيات؟") still goes to the model.
+_LIST_WORDS = (
+    r"(?:ما\s+(?:هي|هى|هم)|ماهي|شو(?:\s+(?:هي|هم))?|ايش(?:\s+(?:هي|هم))?|إيش(?:\s+(?:هي|هم))?|وش(?:\s+(?:هي|هم))?|"
+    r"اعرض(?:\s+لي)?|أعرض(?:\s+لي)?|اعرضلي|اعطني|أعطني|اعطيني|عطيني|هات(?:\s+لي)?|قائمة(?:\s+ب)?|قائمه(?:\s+ب)?|كل|جميع)"
+)
+_HOW_MANY = r"(?:كم|عدد|قديش|اديش|أديش|كام)\s+(?:من\s+)?"
+_ASK_ALL_RECOMMENDATIONS = (
+    rf"{_LIST_WORDS}\s+(?:ال)?توصيات|{_HOW_MANY}(?:ال)?توصي|التوصيات الموجودة|توصيات النظام|التوصيات في النظام|"
+    r"التوصيات (?:كلها|جميعها)|how many recommendations|number of recommendations|all (?:the )?recommendations|"
+    r"(?:list|show|what are|give me)(?: me)?(?: all)?(?: of)?(?: the)? recommendations"
+)
+_ASK_ALL_REPORTS = (
+    rf"{_LIST_WORDS}\s+(?:ال)?تقارير|{_HOW_MANY}(?:ال)?تقرير|all (?:the )?reports|"
+    r"(?:list|show|what are|give me)(?: me)?(?: all)?(?: of)?(?: the)? reports"
+)
+_ASK_DEPARTMENTS = (
+    rf"{_LIST_WORDS}\s+(?:ال)?(?:دوائر|أقسام|اقسام)|{_HOW_MANY}(?:ال)?(?:دائرة|دوائر|قسم|أقسام)|"
+    r"التوصيات (?:حسب|بحسب|على) (?:ال)?دوائر|(?:list|what are|which|how many)(?: the)? departments|recommendations (?:by|per) department"
+)
+
 _INTENTS = (
     # (intent, pattern) — checked in this order; each matched intent answers.
     ("who_acts_side", _ASK_WHO_ACTS),
-    ("reports_by_status", r"reports? (by|per) status|reports? .*each status|how many reports|عدد التقارير|التقارير حسب الحالة|التقارير بحسب"),
+    ("reports_by_status", r"reports? (by|per) status|reports? .*each status|how many reports|عدد التقارير|التقارير حسب الحالة|التقارير بحسب|" + _ASK_ALL_REPORTS),
+    ("departments", _ASK_DEPARTMENTS),
     ("reports_awaiting_ratification", r"(reports?|التقارير|تقارير).*(awaiting|pending|waiting for).*ratif|(awaiting|pending) ratification|بانتظار (مصادقة|المصادقة)|تنتظر (المصادقة|مصادقة)"),
     ("reports_ratified", r"(reports?|التقارير|تقارير|تقرير).*(ratified|المصادق عليها|صادق عليها|صادق عليه|المصادقة عليها)|ratified reports"),
     ("awaiting_closure_decision", r"closure decision|awaiting (the )?(council'?s? )?clos|pending (council )?closure|قرار (المجلس )?(بال)?إغلاق|قرار الاغلاق|بانتظار (قرار )?الإغلاق|بانتظار الاغلاق"),
@@ -401,6 +437,76 @@ def _reports_by_status(user, lang):
     for status in RS.values:
         if agg["reports_by_status"].get(status):
             lines.append(f"- {F.REPORT_STATUS_LABELS[status][lang]}: {agg['reports_by_status'][status]}")
+    visible = F.cases(user)
+    counts = dict(visible.order_by().values_list("report").annotate(c=Count("id")))
+    reports = list(F.reports(user).order_by("-id").distinct()[:LIST_LIMIT])
+    if reports:
+        lines.append(_t(lang, "التقارير:", "Reports:"))
+        for report in reports:
+            n = counts.get(report.id, 0)
+            lines.append(
+                f"- {record_code(report.id, 'RPT')} — {report.title} — {report.department.name} — "
+                f"{F.REPORT_STATUS_LABELS[report.status][lang]} — {_recs(n, lang)}"
+            )
+        if agg["reports_total"] > LIST_LIMIT:
+            lines.append(f"… (+{agg['reports_total'] - LIST_LIMIT})")
+    return "\n".join(lines)
+
+
+def _departments(user, lang):
+    rows = F.department_rows(user)
+    lines = [_t(lang, f"الدوائر ضمن صلاحياتك: {len(rows)}.", f"Departments within your access: {len(rows)}.")]
+    for row in rows:
+        lines.append(_t(
+            lang,
+            f"- {row['name']}: {_recs(row['recommendations'], lang)} (مفتوحة {row['open']}، متأخرة {row['overdue']})",
+            f"- {row['name']}: {_recs(row['recommendations'], lang)} ({row['open']} open, {row['overdue']} overdue)",
+        ))
+    return "\n".join(lines)
+
+
+def _overview(user, message, lang):
+    """How many recommendations, and which: every case in the user's scope
+    (audit drafts included), by stage, department and risk, then the list."""
+    department = _named_department(user, message)
+    qs = F.cases(user).select_related("report__department")
+    if department is not None:
+        qs = qs.filter(report__department=department)
+    recs = sorted(qs, key=lambda rec: (presentation.stage_index(rec.status), rec.id))
+    total = len(recs)
+    drafts = sum(1 for rec in recs if rec.status == S.DRAFT)
+    where = _t(lang, f" في {department.name}", f" in {department.name}") if department is not None else ""
+    head = _t(lang, f"عدد التوصيات ضمن صلاحياتك{where}: {total}", f"Recommendations within your access{where}: {total}")
+    if drafts:
+        head += _t(lang, f" ({total - drafts} صادرة إلى الدوائر و{drafts} مسودة لدى الرقابة لم تُرسل بعد)",
+                   f" ({total - drafts} issued to departments and {drafts} audit draft{'s' if drafts != 1 else ''} not yet sent)")
+    lines = [head + "."]
+    if not recs:
+        return lines[0]
+    lines.append(_t(lang, "حسب المرحلة:", "By stage:"))
+    lines += [f"- {label}: {n}" for label, n in F.stage_counts(qs, lang)]
+    by_department: dict[str, int] = {}
+    by_risk: dict[str, int] = {}
+    for rec in recs:
+        by_department[rec.report.department.name] = by_department.get(rec.report.department.name, 0) + 1
+        by_risk[rec.risk_level] = by_risk.get(rec.risk_level, 0) + 1
+    if department is None and len(by_department) > 1:
+        lines.append(_t(lang, "حسب الدائرة:", "By department:"))
+        lines += [f"- {name}: {n}" for name, n in sorted(by_department.items())]
+    lines.append(_t(lang, "حسب الخطورة:", "By risk:"))
+    lines += [f"- {F.risk_text(level, lang)}: {by_risk[level]}" for level in Recommendation.RiskLevel.values if by_risk.get(level)]
+    lines.append(_t(lang, "التوصيات:", "The recommendations:"))
+    for rec in recs[:LIST_LIMIT]:
+        line = F.case_line(rec, lang)
+        state = presentation.facts(rec)
+        late = _t(lang, f" — متأخرة {_days(state['days_overdue'], lang)}", f" — {_days(state['days_overdue'], lang)} overdue") if state["is_overdue"] else ""
+        lines.append(
+            f"- {line['reference']} — {line['title']} — {line['status']} — {line['department']} — "
+            + _t(lang, f"خطورة {F.risk_text(rec.risk_level, lang)}", f"{F.risk_text(rec.risk_level, lang)} risk") + late
+        )
+    if total > LIST_LIMIT:
+        lines.append(_t(lang, f"… و{total - LIST_LIMIT} أخرى؛ القائمة الكاملة في سجل التوصيات.",
+                        f"… and {total - LIST_LIMIT} more; the full list is in the recommendations register."))
     return "\n".join(lines)
 
 
@@ -445,6 +551,8 @@ def _list_answer(intent, user, message, lang):
         return _who_acts_side(user, message, lang)
     if intent == "reports_by_status":
         return _reports_by_status(user, lang)
+    if intent == "departments":
+        return _departments(user, lang)
     if intent == "reports_awaiting_ratification":
         reports = list(_reports(user, department).filter(status=RS.PENDING_COUNCIL).order_by("id"))
         return _report_list(_t(lang, "التقارير بانتظار مصادقة المجلس", "Reports awaiting council ratification"), reports, lang)
@@ -550,12 +658,17 @@ def answer(user, message, lang):
         matched = [item for item in matched if item != "deadlines"]  # the list already gives each deadline
     if "reports_awaiting_ratification" in matched:
         matched = [item for item in matched if item not in ("reports_ratified", "awaiting_closure_decision")]
+    if "reports_ratified" in matched or "reports_awaiting_ratification" in matched:
+        matched = [item for item in matched if item != "reports_by_status"]  # the narrower list answers
     if "who_acts_side" in matched:
         text = _who_acts_side(user, message, lang)
         if text:
             return {"text": text, "intent": "who_acts_side", "references": []}
         matched.remove("who_acts_side")
     parts = [text for text in (_list_answer(intent, user, message, lang) for intent in matched) if text]
+    if not parts and _has(_ASK_ALL_RECOMMENDATIONS, message):
+        # "How many recommendations, and which?" — counted and listed by the server.
+        return {"text": _overview(user, message, lang), "intent": "recommendations_overview", "references": []}
     if not parts:
         return None
     return {"text": "\n\n".join(parts), "intent": ",".join(matched), "references": []}

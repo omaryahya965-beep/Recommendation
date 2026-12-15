@@ -42,6 +42,16 @@ REPORT_STATUS_LABELS = {
     RS.RATIFIED: {"ar": "مصادق عليه", "en": "Ratified"},
 }
 
+RISK_LABELS = {
+    Recommendation.RiskLevel.HIGH: {"ar": "عالية", "en": "high"},
+    Recommendation.RiskLevel.MEDIUM: {"ar": "متوسطة", "en": "medium"},
+    Recommendation.RiskLevel.LOW: {"ar": "منخفضة", "en": "low"},
+}
+
+# Cases listed one by one in the model's context; beyond this the context
+# says how many are left out and the tools serve the rest.
+CATALOGUE_LIMIT = 60
+
 PLAN_STATUS_LABELS = {
     ActionPlan.Status.SUBMITTED: {"ar": "بانتظار المراجعة", "en": "awaiting review"},
     ActionPlan.Status.APPROVED: {"ar": "معتمدة", "en": "approved"},
@@ -204,6 +214,9 @@ def aggregates(user) -> dict:
     )
     totals["reports_ratified"] = totals["reports_by_status"].get(RS.RATIFIED, 0)
     totals["reports_awaiting_ratification"] = totals["reports_by_status"].get(RS.PENDING_COUNCIL, 0)
+    # Everything the user can see, audit drafts included ("how many
+    # recommendations are there?"); `total` stays the dashboards' issued figure.
+    totals["all_recommendations"] = cases(user).count()
     if user.role == R.AUDIT:
         totals["draft_recommendations"] = cases(user).filter(status=S.DRAFT).count()
         totals["draft_reports"] = totals["reports_by_status"].get(RS.DRAFT, 0)
@@ -223,6 +236,68 @@ def case_line(rec, lang, extra="") -> dict:
     }
 
 
+def risk_text(level, lang) -> str:
+    return (RISK_LABELS.get(level) or {}).get(lang, level)
+
+
+def catalogue_entry(rec, lang) -> dict:
+    """One case as the assistant may describe it: labels only, server facts.
+    `rec` comes from `cases(user)` (annotated with the binding deadline)."""
+    state = presentation.facts(rec)
+    deadline = state.get("deadline")
+    return {
+        "reference": record_code(rec.id),
+        "title": title_of(rec),
+        "status": status_text(rec.status, lang, rec.resolution),
+        "stage": stage_text(rec.status, lang),
+        "department": rec.report.department.name,
+        "risk": risk_text(rec.risk_level, lang),
+        "report": f"{record_code(rec.report_id, 'RPT')} {rec.report.title}",
+        "who_acts": who_acts(rec, lang) or None,
+        "responsible_employee": responsible_name(rec),
+        "binding_deadline": deadline.isoformat() if deadline else None,
+        "days_overdue": state["days_overdue"] if state.get("is_overdue") else None,
+    }
+
+
+def catalogue(user, lang, limit=CATALOGUE_LIMIT) -> list[dict]:
+    """Every case in the user's scope, newest first, up to `limit`."""
+    rows = cases(user).select_related("report__department").order_by("-id")[:limit]
+    return [catalogue_entry(rec, lang) for rec in rows]
+
+
+def stage_counts(qs, lang) -> list[tuple[str, int]]:
+    """(stage label, count) in workflow order, stages with cases only."""
+    by_status = dict(qs.order_by().values_list("status").annotate(c=Count("id")))
+    counts: dict[str, int] = {}
+    for status, n in by_status.items():
+        stage = presentation.stage_of(status)
+        counts[stage] = counts.get(stage, 0) + n
+    return [(item[lang], counts[item["id"]]) for item in presentation.STAGES if counts.get(item["id"])]
+
+
+def department_rows(user) -> list[dict]:
+    """Per visible department: cases (drafts included for audit), open, overdue."""
+    from apps.organizations.models import Department
+
+    today = timezone.localdate()
+    departments = Department.objects.filter(municipality=user.municipality).order_by("name")
+    if user.role in (R.DEPARTMENT_HEAD, R.EMPLOYEE):
+        departments = departments.filter(pk=user.department_id)
+    visible = cases(user)
+    totals = dict(visible.order_by().values_list("report__department").annotate(c=Count("id")))
+    opened = dict(
+        visible.exclude(status__in=(S.CLOSED, S.DRAFT)).order_by().values_list("report__department").annotate(c=Count("id"))
+    )
+    late = dict(
+        overdue_queryset(issued(user), today).order_by().values_list("report__department").annotate(c=Count("id"))
+    )
+    return [
+        {"name": d.name, "recommendations": totals.get(d.id, 0), "open": opened.get(d.id, 0), "overdue": late.get(d.id, 0)}
+        for d in departments
+    ]
+
+
 def role_context(user, lang, agg=None) -> dict:
     """The structured per-role context given to the model. Labels only, never
     raw status codes. `agg`: the message's aggregates (G4), else computed."""
@@ -234,7 +309,25 @@ def role_context(user, lang, agg=None) -> dict:
         "counts": {k: v for k, v in agg.items() if not isinstance(v, dict)},
         "recommendations_by_status": {status_text(k, lang): v for k, v in agg["by_status"].items()},
         "reports_by_status": {REPORT_STATUS_LABELS[k][lang]: v for k, v in agg["reports_by_status"].items()},
+        "counts_note": (
+            "all_recommendations = كل التوصيات ضمن صلاحيات المستخدم (بما فيها مسودات الرقابة)؛ "
+            "total = التوصيات الصادرة للدوائر فقط (بدون المسودات)، وهو رقم لوحات المتابعة."
+            if lang == "ar" else
+            "all_recommendations = every recommendation within the user's access (audit drafts included); "
+            "total = issued recommendations only (no drafts), the dashboards' figure."
+        ),
+        "recommendations_by_stage": dict(stage_counts(cases(user), lang)),
+        "departments": department_rows(user),
+        # Every case the user can see (newest first): titles, labels and
+        # deadlines exactly as stored, for lists and questions about them.
+        "recommendations": catalogue(user, lang),
     }
+    if agg.get("all_recommendations", 0) > CATALOGUE_LIMIT:
+        ctx["recommendations_note"] = (
+            f"تُعرض أحدث {CATALOGUE_LIMIT} توصية من {agg['all_recommendations']}؛ استخدم الأدوات للبقية."
+            if lang == "ar" else
+            f"The newest {CATALOGUE_LIMIT} of {agg['all_recommendations']} are listed; use the tools for the rest."
+        )
     if user.role in (R.COUNCIL, R.AUDIT):
         ctx["reports"] = [
             {
