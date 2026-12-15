@@ -14,7 +14,7 @@ import { RecentActivity } from "@/components/dashboard/RecentActivity";
 import { DashboardColumns, DashboardPage } from "@/components/home/DashboardLayout";
 import { HomeHero, type HeroStat } from "@/components/home/HomeHero";
 import {
-  byUrgency,
+  byArrival,
   QueueListCard,
   REASON_TONE,
   TabbedQueueCard,
@@ -39,12 +39,16 @@ const STATUSES = {
 
 type DeptQueue = keyof typeof STATUSES;
 
+/** The priorities card lists the newest arrivals first; its links open the
+ * register in that same order. */
+const NEWEST = "ordering=-waiting";
+
 /** Every link opens the register with the filter the server used for the count. */
 const HREF: Record<DeptQueue | "overdue" | "due_soon" | "waiting" | "priorities", string> = {
-  responses_needed: `${BASE}?status__in=${STATUSES.responses_needed.join(",")}`,
-  plans_needed: `${BASE}?status__in=${STATUSES.plans_needed.join(",")}`,
-  implementations_to_review: `${BASE}?status=pending_head_review`,
-  priorities: `${BASE}?status__in=${Object.values(STATUSES).flat().join(",")}`,
+  responses_needed: `${BASE}?status__in=${STATUSES.responses_needed.join(",")}&${NEWEST}`,
+  plans_needed: `${BASE}?status__in=${STATUSES.plans_needed.join(",")}&${NEWEST}`,
+  implementations_to_review: `${BASE}?status=pending_head_review&${NEWEST}`,
+  priorities: `${BASE}?status__in=${Object.values(STATUSES).flat().join(",")}&${NEWEST}`,
   overdue: `${BASE}?overdue=1`,
   due_soon: `${BASE}?due_within=7`,
   waiting: `${BASE}?waiting_on=audit,council`,
@@ -136,8 +140,8 @@ export default function DepartmentDashboard() {
               titleId="department-priorities-title"
               tabs={tabs}
               allHref={HREF.priorities}
-              order={byUrgency}
-              orderLabel={T.roleHome.mostUrgentFirst}
+              order={byArrival}
+              orderLabel={T.queues.newestFirst}
               detailHref={detailHref}
               timing="deadline"
               showDepartment={false}

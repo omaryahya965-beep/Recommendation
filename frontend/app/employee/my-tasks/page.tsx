@@ -19,10 +19,11 @@ const HOME = "/employee/my-tasks";
 const REGISTER = "/employee/recommendations";
 
 /** Every link opens the register with the filter the server used for the count. */
+// Task groups list the newest arrivals first; their links keep that order.
 const LINKS = {
-  returned: `${REGISTER}?status__in=returned_insufficient,partial,reopened`,
-  overdue: `${REGISTER}?overdue=1`,
-  upcoming: `${REGISTER}?due_within=30`,
+  returned: `${REGISTER}?status__in=returned_insufficient,partial,reopened&ordering=-waiting`,
+  overdue: `${REGISTER}?overdue=1&ordering=-waiting`,
+  upcoming: `${REGISTER}?due_within=30&ordering=-waiting`,
   reviewing: `${REGISTER}?status__in=pending_head_review,submitted_for_verification,closure_review,pending_closure_council`,
 };
 

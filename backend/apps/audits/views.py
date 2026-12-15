@@ -92,16 +92,14 @@ class PendingApprovalsView(APIView):
     permission_classes = [IsCouncil]
 
     def get(self, request):
+        from apps.core.dashboard import reports_awaiting_council
+
+        # Most recently submitted to the council first (same order as the
+        # council dashboard's block).
         reports = (
-            AuditReport.objects.filter(
-                municipality=request.user.municipality,
-                status=AuditReport.Status.PENDING_COUNCIL,
-            )
+            reports_awaiting_council(request.user.municipality)
             .select_related("department", "created_by", "municipality")
             .annotate(recommendations_count=Count("recommendations"))
-            # Meta.ordering is ignored once Count() adds a GROUP BY, so the
-            # queue order must be explicit: longest-waiting report first.
-            .order_by("updated_at", "id")
         )
         return Response(
             AuditReportSerializer(reports, many=True, context={"request": request}).data
