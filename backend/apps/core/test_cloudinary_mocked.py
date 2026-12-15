@@ -7,12 +7,12 @@ CLOUDINARY_* credentials.
 from unittest.mock import patch
 
 from django.core.files.base import ContentFile
-from django.test import SimpleTestCase
+from django.test import TestCase
 
 from apps.core.cloudinary_storage import CloudinaryMediaStorage
 
 
-class MockedCloudinaryUploadTests(SimpleTestCase):
+class MockedCloudinaryUploadTests(TestCase):  # G2: the storage records the delivery type
     def setUp(self):
         self.storage = CloudinaryMediaStorage()
 
@@ -68,3 +68,4 @@ class MockedCloudinaryUploadTests(SimpleTestCase):
         self.storage.delete("evidence/2026/08/deposit-slip.pdf")
         destroy.assert_called_once()
         self.assertEqual(destroy.call_args.kwargs["resource_type"], "raw")
+        self.assertEqual(destroy.call_args.kwargs["type"], "private")  # the configured type first

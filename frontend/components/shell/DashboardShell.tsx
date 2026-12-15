@@ -28,7 +28,6 @@ import { DirCollapse } from "@/components/i18n/DirIcon";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { MobileAppBar, MobileBottomNav } from "@/components/shell/MobileChrome";
 import { MobileSearchOverlay } from "@/components/shell/MobileSearchOverlay";
-import { usePrefetchAIInsights } from "@/lib/ai";
 import { Skeleton } from "@/components/ui/EmptyState";
 import { StatusBadge } from "@/components/ui/StampBadge";
 import { api, loadAuth, logout, ROLE_HOME } from "@/lib/api";
@@ -48,6 +47,7 @@ import { parseSearch, searchListUrl } from "@/lib/searchQuery";
 import { clipTitle } from "@/lib/finding";
 import { inLocale, ROLE_LABELS, T, useI18n } from "@/lib/i18n";
 import type { Paginated, RecommendationListItem, Role, User } from "@/lib/types";
+import { loginUrl } from "@/lib/redirect";
 
 function GlobalSearch({ role }: { role: Role }) {
   useI18n();
@@ -342,7 +342,8 @@ function ShellInner({ role, children }: { role: Role; children: ReactNode }) {
   useEffect(() => {
     const auth = loadAuth();
     if (!auth) {
-      router.replace("/login");
+      // D27: come back to this page after signing in.
+      router.replace(loginUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`));
       return;
     }
     if (auth.user.role !== role) {
@@ -424,7 +425,7 @@ function ShellFrame({
   children: ReactNode;
 }) {
   useI18n();
-  usePrefetchAIInsights(role, user !== null);
+  // D37: AI insights load only on the pages that show them, not on every page.
   const [savedCollapsed, toggleCollapsed] = useSidebarCollapsed();
   // Tablets (768–1023px) always get the icon rail: a full sidebar would leave
   // too little room for the page.

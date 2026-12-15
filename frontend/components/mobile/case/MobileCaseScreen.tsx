@@ -38,7 +38,7 @@ import {
   sectionFacts,
   type SectionId,
 } from "@/lib/viewmodels/caseView";
-import { canAct, caseAction, closedTitle, isOffered, STATUS_NEXT_ACTION } from "@/lib/workflow";
+import { canAct, caseAction, closedTitle, isOffered, responsibleText, STATUS_NEXT_ACTION } from "@/lib/workflow";
 
 type SheetKind = "action" | "evidence";
 
@@ -96,7 +96,7 @@ function StatusHero({ rec, role }: { rec: RecommendationDetail; role: Role }) {
           <div className="min-w-0">
             <dt className={cn("text-[11.5px]", mine ? "text-white/60" : "text-muted")}>{T.common.responsible}</dt>
             <dd className={cn("mt-0.5 truncate text-[13.5px] font-bold", mine ? "text-white" : "text-ink")}>
-              {workflow?.next_actor?.user?.name ?? next.role}
+              {responsibleText(workflow, next.role)}
             </dd>
           </div>
           <div className="min-w-0">
@@ -237,7 +237,7 @@ export function MobileCaseScreen({
       </header>
 
       <SuccessBanner message={action.success ?? (savedNotice ? T.create.editSaved : null)} />
-      {action.error && !primary ? <ErrorBanner message={action.error} /> : null}
+      {action.error && !primary ? <ErrorBanner message={action.error} reload={action.reloadRequired} /> : null}
       <StatusHero rec={rec} role={role} />
       <StageChips rec={rec} />
 

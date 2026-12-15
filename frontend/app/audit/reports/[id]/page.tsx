@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { CaseSkeleton } from "@/components/case/CaseHeader";
 import { CaseDue } from "@/components/home/Queues";
@@ -45,6 +45,7 @@ import type { AuditReport, ReportRecommendationItem } from "@/lib/types";
 import { useIsPhone } from "@/lib/useMediaQuery";
 import { stageForStatus } from "@/lib/workflow";
 import { useGuardedMutation } from "@/lib/useGuardedMutation";
+import { useWorkflowPolicy } from "@/lib/hooks";
 
 type ReportStatus = AuditReport["status"];
 
@@ -59,7 +60,7 @@ const NEXT_ICON: Record<ReportStatus, LucideIcon> = {
 const RISK_BAR = { high: "bg-danger", medium: "bg-warning", low: "bg-success" } as const;
 
 /** What happens next on the report, and whose move it is. */
-function nextStep(report: AuditReport, count: number) {
+function nextStep(report: AuditReport, count: number, plansWithResponse: boolean) {
   const next = T.reportView.next;
   const body = T.reportView.nextBody;
   switch (report.status) {
@@ -74,6 +75,9 @@ function nextStep(report: AuditReport, count: number) {
       return report.ready_for_council
         ? { title: next.ready, body: body.ready }
         : { title: next.under_review, body: body.under_review };
+    case "pending_council":
+      // D10: the text follows the real flow of this municipality.
+      return { title: next.pending_council, body: plansWithResponse ? body.pending_council_withPlans : body.pending_council };
     default:
       return { title: next[report.status], body: body[report.status] };
   }
@@ -198,9 +202,17 @@ export default function ReportDetailPage() {
   const id = Number(params.id);
   const queryClient = useQueryClient();
   const phone = useIsPhone();
+  const { data: policy } = useWorkflowPolicy();
   const [error, setError] = useState<string | null>(null);
   // Irreversible report moves are confirmed first (BUG-09).
   const [confirming, setConfirming] = useState<"submit-to-department/" | "submit-to-council/" | null>(null);
+  // D21: sent here from the add-recommendation wizard of a locked report.
+  const noticeCode = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).get("notice"),
+    () => null
+  );
+  const notice = noticeCode === "report_locked" ? T.apiErrors.codes.report_locked : null;
 
   const { data: report, isLoading, isError, error: loadError, refetch } = useQuery({
     queryKey: ["report", id],
@@ -247,7 +259,7 @@ export default function ReportDetailPage() {
   const canSendToDepartment = isDraft && recommendations.length > 0;
   const actionable = isDraft || report.status === "under_review";
   const notAtCouncilGate = recommendations.filter((item) => item.status !== "pending_council").length;
-  const next = nextStep(report, recommendations.length);
+  const next = nextStep(report, recommendations.length, Boolean(policy?.require_plan_with_response));
   const NextIcon = NEXT_ICON[report.status];
   const auditor = report.created_by_detail?.full_name_ar || report.created_by_detail?.username || "—";
   const risks = (["high", "medium", "low"] as const).map((level) => ({
@@ -313,6 +325,11 @@ export default function ReportDetailPage() {
 
   return (
     <article className="animate-fade-in min-w-0 space-y-5">
+      {notice ? (
+        <p role="status" data-testid="report-notice" className="rounded-xl border border-warning/40 bg-warning-light px-4 py-3 text-[13.5px] font-semibold text-warning-dark">
+          {notice}
+        </p>
+      ) : null}
       <header>
         <Link href="/audit/reports" className="inline-flex min-h-10 items-center gap-1.5 text-[13.5px] font-bold text-primary-dark hover:underline max-md:hidden">
           <DirBack className="size-4" />

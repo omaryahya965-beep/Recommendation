@@ -156,6 +156,12 @@ export function AIAuditAssistant() {
         ))}
       </div>
 
+      {/* D18: the advisory note, once for the whole conversation. */}
+      <p className="mb-3 flex items-center gap-1.5 text-[11.5px] font-semibold text-ink-soft" data-testid="assistant-disclaimer">
+        <Info className="size-3.5 shrink-0" aria-hidden />
+        {T.ai.assistantDisclaimer}
+      </p>
+
       {/* ── Message scroll area ────────────────────────────────────── */}
       <div
         ref={scrollerRef}
@@ -173,8 +179,9 @@ export function AIAuditAssistant() {
         {visible.map((message, index) => {
           const rtl = isRTL(message.content);
           const metadata = message.metadata || {};
-          const provider = typeof metadata.provider === "string" ? metadata.provider : "";
-          const fallback = !provider || /local|fallback|heuristic/i.test(provider);
+          // D18: the provider is never shown; only whether the answer had to be
+          // replaced by the verified records.
+          const recordsOnly = metadata.validation === "fallback";
 
           if (message.role === "user") {
             return (
@@ -242,13 +249,14 @@ export function AIAuditAssistant() {
                 </div>
               </div>
 
-              {/* Provider / fallback note — outside & below the bubble */}
-              <div className="w-full border-t border-line/40 pt-1.5 ps-1">
-                <p className="flex items-center gap-1.5 text-[11px] font-semibold italic text-muted">
-                  <Info className="size-3 shrink-0 not-italic" aria-hidden />
-                  {fallback ? T.ai.unavailable : provider}
-                </p>
-              </div>
+              {recordsOnly ? (
+                <div className="w-full border-t border-line/40 pt-1.5 ps-1">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold italic text-muted">
+                    <Info className="size-3 shrink-0 not-italic" aria-hidden />
+                    {T.ai.recordsOnly}
+                  </p>
+                </div>
+              ) : null}
             </div>
           );
         })}

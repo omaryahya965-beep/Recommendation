@@ -12,6 +12,7 @@ import type { RecommendationDetail } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { NOTE_MAX } from "@/lib/limits";
 import { ProtectedFileLink } from "@/components/evidence/ProtectedFileLink";
+import { requiredText } from "@/lib/validation";
 
 /**
  * Every accept/reject step in the backend uses the same `{ accept, notes }`
@@ -49,9 +50,11 @@ export function DecisionPanel({
   const [localError, setLocalError] = useState<string | null>(null);
   const [pending, setPending] = useState<boolean | null>(null);
 
+  const label = notesLabel ?? T.common.notes;
   const ask = (accept: boolean) => {
-    if (!accept && requireNotesOnReject && !notes.trim()) {
-      setLocalError(notesHint ?? T.common.required);
+    const missing = !accept && requireNotesOnReject ? requiredText(notes, label) : null;
+    if (missing) {
+      setLocalError(missing);
       return;
     }
     setLocalError(null);
@@ -71,8 +74,18 @@ export function DecisionPanel({
 
       <div className={cn("space-y-4", children ? "mt-5 border-t border-line pt-5" : "mt-1")}>
         <p className="font-heading text-sm font-bold text-navy uppercase tracking-wider">{T.case.officialDecision}</p>
-        <Field label={notesLabel ?? T.common.notes}>
-          <TextArea maxLength={NOTE_MAX} rows={4} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={notesHint} />
+        <Field label={requireNotesOnReject ? `${label} * (${T.case.requiredToReturn.replace("{action}", rejectLabel)})` : label}>
+          <TextArea
+            maxLength={NOTE_MAX}
+            rows={4}
+            value={notes}
+            aria-invalid={localError ? true : undefined}
+            onChange={(event) => {
+              setNotes(event.target.value);
+              setLocalError(null);
+            }}
+            placeholder={notesHint}
+          />
         </Field>
 
         <ErrorBanner message={localError ?? action.error} />

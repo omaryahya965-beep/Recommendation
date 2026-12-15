@@ -9,7 +9,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { CaseDue } from "@/components/home/Queues";
 import { Sheet } from "@/components/mobile/Sheet";
 import { SavedViews, viewQuery } from "@/components/register/SavedViews";
-import { Button, ProgressBar, Select, TextInput } from "@/components/ui/Base";
+import { Button, Select, TextInput } from "@/components/ui/Base";
 import { EmptyState, TableSkeleton } from "@/components/ui/EmptyState";
 import { CellText, LedgerCell, LedgerTable, RecordId } from "@/components/ui/Ledger";
 import { ErrorBanner } from "@/components/ui/Base";
@@ -18,11 +18,12 @@ import { StatusBadge } from "@/components/ui/StampBadge";
 import { api, ApiError, downloadFile, errorMessage, loadAuth } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { clipTitle } from "@/lib/finding";
-import { dayCount, formatDate, localISODate, plural } from "@/lib/format";
+import { dayCount, formatDate, formatTableDate, localISODate, plural } from "@/lib/format";
 import { useDepartments, usePrefetchRecommendation } from "@/lib/hooks";
 import { RISK_LABELS, STATUS_LABELS, T, useI18n } from "@/lib/i18n";
 import { LIVE } from "@/lib/queryPolicy";
 import { useIsPhone } from "@/lib/useMediaQuery";
+import { CARDS_BELOW_TABLE, TABLE_TOGGLE, TABLE_VIEW } from "@/lib/tableLayout";
 import type { Paginated, RecommendationListItem, RecommendationStatus } from "@/lib/types";
 import {
   EMPLOYEE_WORK_STATUSES,
@@ -32,6 +33,7 @@ import {
 } from "@/lib/workflow";
 import { statusesForStage } from "@/lib/contract";
 import { activeQueue, queueFilterKeys, queueParamKeys, queueTitle } from "@/lib/registerQueues";
+import { dateColumnPx, recordColumnPx, riskColumnPx, statusColumnPx, useFontsReady } from "@/lib/tableMetrics";
 
 const PAGE_SIZE = 25;
 
@@ -155,15 +157,16 @@ function RegisterCard({
             <dt className="text-muted font-semibold text-[11px] uppercase tracking-wider mb-0.5">
               {item.deadline_source ? T.workflow.deadlineSource[item.deadline_source] : T.workflow.bindingDeadline}
             </dt>
-            <dd className="flex flex-wrap items-center gap-2 font-medium text-ink">
+            <dd className="flex min-w-0 flex-wrap items-center gap-2 font-medium text-ink">
               <span className="font-mono text-muted" dir="ltr">{formatDate(item.deadline)}</span>
               {urgent(item) ? <CaseDue item={item} /> : null}
             </dd>
           </div>
           <div>
-            <dt className="text-muted font-semibold text-[11px] uppercase tracking-wider mb-0.5">{T.common.priority}</dt>
-            <dd className="mt-1">
-              <ProgressBar value={item.priority_score} showValue tone="primary" label={T.common.priority} />
+            {/* D33: a score out of 100 set by Internal Audit, not a completion bar. */}
+            <dt className="text-muted font-semibold text-[11px] uppercase tracking-wider mb-0.5">{T.common.auditPriorityScore}</dt>
+            <dd className="font-mono font-bold text-ink" dir="ltr" data-testid="priority-score">
+              {item.priority_score} / 100
             </dd>
           </div>
           <div className="min-w-0">
@@ -192,6 +195,7 @@ function CompactTable({
   hideDepartment?: boolean;
   intentFor?: (id: number) => PrefetchHandlers;
 }) {
+  useFontsReady(); // G6: measure columns in the web font, not the fallback
   useI18n();
   return (
     <LedgerTable
@@ -200,13 +204,20 @@ function CompactTable({
         T.table.recommendation,
         ...(hideDepartment ? [] : [T.common.department]),
         T.common.status,
-        T.register.waitingColumn,
         T.common.risk,
         T.workflow.bindingDeadline,
       ]}
-      // The title column takes the remaining width; the others keep a readable minimum.
-      widths={["7rem", undefined, ...(hideDepartment ? [] : ["8rem"]), "11rem", "9rem", "7.5rem", "10.5rem"]}
-      minWidth="63rem"
+      // D4/D9: status and deadline columns fit the longest label and date of
+      // the current language on one line; "waiting on" is the status's second
+      // line; the title takes the rest. Fits 1280 px in both languages.
+      widths={[
+        recordColumnPx(),
+        undefined,
+        ...(hideDepartment ? [] : ["7.5rem"]),
+        statusColumnPx(),
+        riskColumnPx(Object.values(RISK_LABELS)),
+        Math.max(dateColumnPx(), 120),
+      ]}
     >
       {items.map((item) => (
         <tr key={item.id} className="group transition-colors hover:bg-subtle/60" {...intentFor?.(item.id)}>
@@ -226,13 +237,9 @@ function CompactTable({
             </LedgerCell>
           )}
           <LedgerCell>
-            <StatusBadge status={item.status} wrap />
-          </LedgerCell>
-          <LedgerCell>
-            {item.waiting_on === "none" ? (
-              <span className="text-muted">—</span>
-            ) : (
-              <CellText text={waitingText(item)} lines={2} className="text-[12.5px] text-ink-soft" />
+            <StatusBadge status={item.status} fit />
+            {item.waiting_on === "none" ? null : (
+              <CellText text={waitingText(item)} className="mt-1 text-[11.5px] text-ink-soft" />
             )}
           </LedgerCell>
           <LedgerCell>
@@ -240,7 +247,7 @@ function CompactTable({
           </LedgerCell>
           <LedgerCell mono>
             <span className="flex flex-col items-start gap-1">
-              <span className="whitespace-nowrap font-mono font-medium text-muted" dir="ltr">{formatDate(item.deadline)}</span>
+              <span className="whitespace-nowrap font-mono font-medium text-muted" dir="ltr">{formatTableDate(item.deadline)}</span>
               {urgent(item) ? <CaseDue item={item} /> : null}
             </span>
           </LedgerCell>
@@ -703,7 +710,9 @@ function RegisterInner({
           ))}
         </Select>
 
-        <div className="hidden overflow-hidden rounded-lg border border-line shadow-sm md:flex">
+        {/* D32: the table exists from 1280 px (xl); below it the card list is the
+            only view, so the toggle would do nothing and is not offered. */}
+        <div className={cn("overflow-hidden rounded-lg border border-line shadow-sm", TABLE_TOGGLE)} data-testid="view-toggle">
           <button
             type="button"
             onClick={() => setView("list")}
@@ -862,7 +871,7 @@ function RegisterInner({
       ) : (
         <>
           <div aria-busy={isPlaceholderData} className={cn("transition-opacity", isPlaceholderData && "opacity-60")}>
-          <ul className={cn("space-y-3", view === "compact" && "xl:hidden")}>
+          <ul className={cn("space-y-3", view === "compact" && CARDS_BELOW_TABLE)}>
             {items.map((item) => (
               <RegisterCard
                 key={item.id}
@@ -875,7 +884,7 @@ function RegisterInner({
             ))}
           </ul>
           {view === "compact" ? (
-            <div className="hidden xl:block">
+            <div className={TABLE_VIEW}>
               <CompactTable items={items} detailBase={detailBase} hideDepartment={hideDepartment} intentFor={intentFor} />
             </div>
           ) : null}

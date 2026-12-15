@@ -114,11 +114,7 @@ export function AIActionPlanSuggestion({
           <div className="flex items-center justify-between border-t border-ai/10 pt-4">
             <AIConfidenceBadge value={typeof out.confidence === "number" ? out.confidence : null} />
             {mutation.data?.analysis ? (
-              <AIMeta
-                provider={mutation.data.analysis.provider}
-                model={mutation.data.analysis.model}
-                createdAt={mutation.data.analysis.created_at}
-              />
+              <AIMeta createdAt={mutation.data.analysis.created_at} />
             ) : null}
           </div>
         </div>

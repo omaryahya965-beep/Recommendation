@@ -7,7 +7,7 @@ justifications, closure rules, structured rejection feedback.
 The implementation is split by lifecycle stage; this package re-exports the
 public surface so callers keep using `from apps.workflow import services`.
 """
-from .closure import council_closure, submit_for_closure, verify, verify_and_submit_for_closure
+from .closure import council_closure, return_to_verification, submit_for_closure, verify, verify_and_submit_for_closure
 from .execution import (
     EXECUTION_STATUSES,
     _ensure_executor,
@@ -37,6 +37,7 @@ __all__ = [
     "review_response",
     "submit_action_plan",
     "submit_for_closure",
+    "return_to_verification",
     "submit_report_to_council",
     "submit_report_to_department",
     "submit_response",

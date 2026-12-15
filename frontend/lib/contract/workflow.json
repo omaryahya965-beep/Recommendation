@@ -77,6 +77,14 @@
         "returned_for_revision"
       ]
     },
+    "return_to_verification": {
+      "roles": [
+        "audit"
+      ],
+      "statuses": [
+        "closure_review"
+      ]
+    },
     "review_implementation": {
       "roles": [
         "department_head"
@@ -186,6 +194,9 @@
     "ai_unavailable",
     "attachment_required",
     "authentication_failed",
+    "client_out_of_date",
+    "closure_criteria_not_met",
+    "criteria_unanswered",
     "deadline_in_past",
     "direct_upload_unavailable",
     "disagreement_requires_justification",
@@ -204,6 +215,8 @@
     "evidence_wrong_step",
     "executor_only",
     "file_required",
+    "file_temporarily_unavailable",
+    "file_unavailable",
     "forbidden_action",
     "forbidden_transition",
     "invalid_transition",
@@ -235,16 +248,19 @@
     "reopen_notes_required",
     "report_empty",
     "report_has_unapproved",
+    "report_locked",
     "report_not_draft",
     "report_not_pending_council",
     "report_not_under_review",
     "required_steps_incomplete",
     "response_not_under_review",
+    "return_notes_required",
     "review_notes_required",
     "send_to_council_requires_sufficient",
     "step_dependency_incomplete",
     "step_wrong_plan",
     "storage_unavailable",
+    "sufficient_criteria_not_met",
     "target_date_in_past",
     "target_date_too_far",
     "throttled",

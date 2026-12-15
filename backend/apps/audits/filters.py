@@ -248,19 +248,18 @@ class RecommendationFilterSet(filters.FilterSet):
 
 
 class ReferenceSearchFilter(SearchFilter):
-    """`?search=` that also understands references (BUG-19).
+    """`?search=` that understands references (BUG-19, D20).
 
-    A case reference (REC-0041, REC-41, 41) or a report reference (RPT-5)
-    matches that record, in addition to the usual word search, so a bare
-    number still finds text that contains it. Scoping is untouched: the
-    reference only narrows the queryset the view already allowed.
+    One rule, the same as `matchesQuery` in frontend/lib/searchQuery.ts: a
+    case reference (REC-0041, REC-41) or a bare number (41) is that case
+    exactly; a report reference (RPT-5) is that report's cases exactly;
+    anything else is the usual partial word search. Scoping is untouched:
+    the reference only narrows the queryset the view already allowed.
     """
 
     def filter_queryset(self, request, queryset, view):
-        words = super().filter_queryset(request, queryset, view)
         ref = parse_reference(request.query_params.get(self.search_param, ""))
         if ref is None:
-            return words
+            return super().filter_queryset(request, queryset, view)
         kind, pk = ref
-        by_ref = Q(pk=pk) if kind == "case" else Q(report_id=pk)
-        return queryset.filter(by_ref | Q(pk__in=words.values("pk")))
+        return queryset.filter(Q(pk=pk) if kind == "case" else Q(report_id=pk))

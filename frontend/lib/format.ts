@@ -64,6 +64,24 @@ export function formatDate(value: string | null | undefined): string {
   );
 }
 
+/**
+ * A date for a table cell, always one line (D4/D9): "28 Sept 2026" in
+ * English (short month), "28 أغسطس 2026" in Arabic (month names are short).
+ */
+export function formatTableDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = parseDate(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return isolate(
+    date.toLocaleDateString(localeDateTag(getLocale()), {
+      day: "numeric",
+      month: getLocale() === "ar" ? "long" : "short",
+      year: "numeric",
+      numberingSystem: "latn",
+    })
+  );
+}
+
 /** "5 Oct" (this year) or "5 Oct 2025" — for dense timelines. */
 export function formatShortDate(value: string | null | undefined): string {
   if (!value) return "—";

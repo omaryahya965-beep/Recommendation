@@ -30,6 +30,7 @@ import {
 } from "@/lib/notifications";
 import { useMarkNotificationRead } from "@/lib/hooks";
 import type { AppNotification, Role } from "@/lib/types";
+import { BidiText } from "@/components/ui/BidiText";
 
 const ICON: Record<string, LucideIcon> = {
   overdue: AlertTriangle,
@@ -146,7 +147,7 @@ export function NotificationItem({
               unread ? "font-bold" : "font-medium"
             )}
           >
-            <bdi>{notificationText(item)}</bdi>
+            <BidiText text={notificationText(item)} />
           </span>
           {item.recommendation ? (
             <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-ink-soft">
@@ -154,7 +155,7 @@ export function NotificationItem({
                 {recordCode(item.recommendation)}
               </span>
               <span className="truncate">
-                <bdi>{notificationTitle(item)}</bdi>
+                <BidiText text={notificationTitle(item)} />
               </span>
             </span>
           ) : item.report_title ? (

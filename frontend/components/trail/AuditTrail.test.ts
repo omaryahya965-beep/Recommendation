@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { detailText, metaValueText } from "./AuditTrail";
+import { detailText, fieldLabel, metaValueText } from "./AuditTrail";
 
 describe("trail summary line", () => {
   it("translates decisions and hides internal values", () => {
@@ -35,11 +35,22 @@ describe("progress history (external QA: [object Object])", () => {
   });
 
   it("writes nested values readably in the details view", () => {
-    expect(metaValueText({ is_done: true, progress_percent: 100 })).toBe("is_done: true, progress_percent: 100");
-    expect(metaValueText({ text: { to: "new", from: "old" } })).toBe("text: from: old, to: new");
+    // QA round 3, D14: translated field labels, never is_done / progress_percent.
+    expect(metaValueText({ is_done: true, progress_percent: 100 })).toBe("منجزة: نعم, نسبة التقدم: 100%");
+    expect(metaValueText({ text: { to: "new", from: "old" } })).toBe("النص: from: old, to: new");
     expect(metaValueText(["a", 2])).toBe("a, 2");
     expect(metaValueText(null)).toBe("—");
     expect(metaValueText("plain")).toBe("plain");
     expect(metaValueText({ a: { b: 1 } })).not.toContain("[object Object]");
+  });
+});
+
+describe("details labels (D14)", () => {
+  it("names every recorded field, nested ones too", () => {
+    for (const key of ["is_done", "progress_percent", "step_id", "evidence_id", "previous_plan", "criteria"]) {
+      expect(fieldLabel(key)).not.toBe(key);
+      expect(fieldLabel(key)).not.toMatch(/_/);
+    }
+    expect(metaValueText({ executed: "yes", effect: "no" })).toBe("الأثر المطلوب من التوصية تحقق: لا, تم تنفيذ الإجراء التصحيحي: نعم");
   });
 });

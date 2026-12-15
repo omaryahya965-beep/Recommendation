@@ -261,9 +261,9 @@ class NavCountsTests(TestCase):
         return client_for(self.users[user]).get("/api/recommendations/?my_turn=true").data["count"]
 
     def test_badges_follow_the_turn_through_the_workflow(self):
-        # A draft is audit's turn.
+        # A draft is the auditor's own unsent work, not "awaiting you" (D1).
         self.assertEqual(self.counts("audit")["recommendations"], self.my_turn("audit"))
-        self.assertEqual(self.counts("audit")["recommendations"], 1)
+        self.assertEqual(self.counts("audit")["recommendations"], 0)
 
         services.submit_report_to_department(self.report, self.users["audit"])
         self.assertEqual(self.counts("head")["recommendations"], 1)
@@ -295,3 +295,38 @@ class RecordCodeTests(TestCase):
         self.assertEqual(record_code(8), "REC-0008")
         self.assertEqual(record_code(12345), "REC-12345")
         self.assertEqual(record_code(5, "RPT"), "RPT-0005")
+
+
+class AuditAwaitingDefinitionTests(TestCase):
+    """QA round 3, D1: the audit sidebar badge counted drafts as "awaiting
+    you" while the dashboard tile said 0. One definition: the four audit
+    review queues. Drafts are the auditor's own unsent work (Draft reports);
+    reports ready for the Council have their own Reports badge."""
+
+    def setUp(self):
+        self.muni, self.dept, self.users, self.report, self.rec = make_world()
+
+    def numbers(self):
+        api = client_for(self.users["audit"])
+        dashboard = api.get("/api/dashboard/").data["action_center"]
+        tile = sum(dashboard[key]["count"] for key in (
+            "responses_to_review", "plans_to_review", "verifications_pending", "closure_reviews"
+        ))
+        return {
+            "badge": api.get("/api/nav-counts/").data["recommendations"],
+            "tile": tile,
+            "register": api.get("/api/recommendations/?my_turn=true").data["count"],
+        }
+
+    def test_a_draft_is_not_awaiting_audit(self):
+        self.assertEqual(Recommendation.objects.get(pk=self.rec.pk).status, S.DRAFT)
+        self.assertEqual(self.numbers(), {"badge": 0, "tile": 0, "register": 0})
+
+    def test_badge_tile_and_register_agree_with_work_waiting(self):
+        services.submit_report_to_department(self.report, self.users["audit"])
+        self.rec.refresh_from_db()
+        services.submit_response(self.rec, self.users["head"], decision="agree", justification="ok")
+        Recommendation.objects.create(report=AuditReport.objects.create(
+            municipality=self.muni, department=self.dept, title="Draft", engagement_type="assurance",
+            created_by=self.users["audit"]), text="draft", risk_level="low")
+        self.assertEqual(self.numbers(), {"badge": 1, "tile": 1, "register": 1})

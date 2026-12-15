@@ -62,6 +62,104 @@ def delivery_type() -> str:
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
 
+# A file reported missing is re-checked after this many seconds. Performance
+# only: a per-process cache just means another lookup, never a wrong answer.
+MISSING_CACHE_SECONDS = 60
+KNOWN_TYPES = ("upload", "private", "authenticated")
+
+
+class AssetMissing(Exception):
+    """The referenced file is not in Cloudinary under any delivery type."""
+
+
+class AssetTemporarilyUnavailable(Exception):
+    """Cloudinary could not be asked right now (rate limit, network)."""
+
+
+def missing_cache_key(public_id: str, resource_type: str) -> str:
+    return f"cloudinary:missing:{resource_type}:{public_id}"
+
+
+# Kept for callers of round 3 (secure_media clears it).
+delivery_cache_key = missing_cache_key
+
+
+def is_not_found(exc) -> bool:
+    """Cloudinary's "not found", by exception class (G2), never by text."""
+    from cloudinary.exceptions import NotFound
+
+    return isinstance(exc, NotFound)
+
+
+def record_delivery_type(public_id: str, resource_type: str, kind: str) -> None:
+    from django.core.cache import cache
+
+    from apps.core.models import MediaAsset
+
+    MediaAsset.objects.update_or_create(
+        public_id=public_id, resource_type=resource_type, defaults={"delivery_type": kind}
+    )
+    cache.delete(missing_cache_key(public_id, resource_type))
+
+
+def forget_delivery_type(public_id: str, resource_type: str) -> None:
+    from apps.core.models import MediaAsset
+
+    MediaAsset.objects.filter(public_id=public_id, resource_type=resource_type).delete()
+
+
+def lookup_delivery_type(public_id: str, resource_type: str):
+    """Ask the Cloudinary Admin API which type the asset has; None if missing.
+
+    The configured type is tried first. Raises AssetTemporarilyUnavailable on
+    anything other than "not found" (rate limit, network)."""
+    import cloudinary.api
+
+    configured = delivery_type()
+    for kind in [configured] + [kind for kind in KNOWN_TYPES if kind != configured]:
+        try:
+            cloudinary.api.resource(public_id, resource_type=resource_type, type=kind)
+        except Exception as exc:
+            if is_not_found(exc):
+                continue
+            import logging
+
+            logging.getLogger("apps.core").warning(
+                "cloudinary_lookup_failed public_id=%s error=%s", public_id, type(exc).__name__
+            )
+            raise AssetTemporarilyUnavailable(public_id) from exc
+        return kind
+    return None
+
+
+def stored_delivery_type(public_id: str, resource_type: str):
+    """The delivery type the asset is really stored with, or None if missing.
+
+    D22 / G2: read from `MediaAsset` (recorded at upload and by
+    `secure_media`). A file without a row is a legacy upload: it is looked up
+    once and recorded. Raises AssetTemporarilyUnavailable when Cloudinary
+    cannot be asked.
+    """
+    from django.core.cache import cache
+
+    from apps.core.models import MediaAsset
+
+    known = (
+        MediaAsset.objects.filter(public_id=public_id, resource_type=resource_type)
+        .values_list("delivery_type", flat=True)
+        .first()
+    )
+    if known:
+        return known
+    if cache.get(missing_cache_key(public_id, resource_type)):
+        return None
+    kind = lookup_delivery_type(public_id, resource_type)
+    if kind is None:
+        cache.set(missing_cache_key(public_id, resource_type), True, MISSING_CACHE_SECONDS)
+        return None
+    record_delivery_type(public_id, resource_type, kind)
+    return kind
+
 
 def resource_type_for_name(name: str) -> str:
     """Cloudinary resource_type for a stored filename.
@@ -109,9 +207,14 @@ class CloudinaryMediaStorage(Storage):
             raise StorageUnavailable(
                 "Could not store the uploaded file. Try again with a smaller PDF or image."
             ) from exc
-        return self._stored_name(
+        stored = self._stored_name(
             result, fallback_name=name, resource_type=resource_type
         )
+        # G2: the type is known now; opening the file never needs a lookup.
+        record_delivery_type(
+            self._cloudinary_public_id(stored), resource_type, result.get("type") or options["type"]
+        )
+        return stored
 
     def _stored_name(
         self, result: dict, *, fallback_name: str, resource_type: str
@@ -150,11 +253,18 @@ class CloudinaryMediaStorage(Storage):
         name = name.replace("\\", "/")
         resource_type = resource_type_for_name(name)
         fmt = "" if resource_type == "raw" else Path(name).suffix.lstrip(".").lower()
+        public_id = self._cloudinary_public_id(name)
+        # D22: sign for the type the asset really has (legacy files are
+        # public until `secure_media --apply`); still a signed, expiring API
+        # link, never the permanent CDN URL.
+        kind = stored_delivery_type(public_id, resource_type)
+        if kind is None:
+            raise AssetMissing(name)
         return cloudinary.utils.private_download_url(
-            self._cloudinary_public_id(name),
+            public_id,
             fmt,
             resource_type=resource_type,
-            type=delivery_type(),
+            type=kind,
             expires_at=int(time.time()) + int(getattr(settings, "CLOUDINARY_SIGNED_URL_SECONDS", 300)),
             attachment=attachment,
         )
@@ -164,15 +274,37 @@ class CloudinaryMediaStorage(Storage):
         return False
 
     def delete(self, name):
+        """Destroy the asset with its REAL delivery type (G2): a legacy public
+        file deleted as "private" would stay on the CDN at its permanent
+        URL. The recorded type is tried first, then every other type (a
+        destroy that finds nothing is cheap and needs no Admin API lookup).
+        Nothing found is logged."""
+        import logging
+
         import cloudinary.uploader
 
+        log = logging.getLogger("apps.core")
         configure_cloudinary()
-        cloudinary.uploader.destroy(
-            self._cloudinary_public_id(name),
-            resource_type=resource_type_for_name(name),
-            type=delivery_type(),
-            invalidate=True,
+        resource_type = resource_type_for_name(name)
+        public_id = self._cloudinary_public_id(name)
+        from apps.core.models import MediaAsset
+
+        kind = (
+            MediaAsset.objects.filter(public_id=public_id, resource_type=resource_type)
+            .values_list("delivery_type", flat=True)
+            .first()
         )
+        kinds = [kind] if kind else [delivery_type()]
+        kinds += [other for other in KNOWN_TYPES if other not in kinds]
+        for other in kinds:
+            result = cloudinary.uploader.destroy(
+                public_id, resource_type=resource_type, type=other, invalidate=True
+            )
+            if (result or {}).get("result") == "ok":
+                forget_delivery_type(public_id, resource_type)
+                return
+        forget_delivery_type(public_id, resource_type)
+        log.warning("cloudinary_delete_not_found public_id=%s resource_type=%s", public_id, resource_type)
 
     def _open(self, name, mode="rb"):
         from urllib.request import urlopen

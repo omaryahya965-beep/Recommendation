@@ -31,6 +31,7 @@ export function MobileRecordCard({
   dueBadge,
   overdue,
   actionLabel,
+  badges,
   extra,
   className,
 }: {
@@ -49,6 +50,8 @@ export function MobileRecordCard({
   dueBadge?: ReactNode;
   overdue?: boolean;
   actionLabel?: string;
+  /** Shown next to the status and risk, always visible (e.g. recurrence). */
+  badges?: ReactNode;
   extra?: ReactNode;
   className?: string;
 }) {
@@ -69,6 +72,7 @@ export function MobileRecordCard({
           <RecordId id={id} prefix={idPrefix} />
           {status ? <StatusBadge status={status} /> : null}
           {risk ? <RiskBadge level={risk} /> : null}
+          {badges}
         </div>
         <h3 className="mt-3 line-clamp-3 font-heading text-[16px] font-semibold leading-snug text-navy [overflow-wrap:anywhere]" title={title}><bdi>{title}</bdi></h3>
         <dl className="mt-3 grid gap-2 text-[14px]">

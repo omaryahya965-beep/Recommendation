@@ -157,9 +157,12 @@ export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
 export function ErrorBanner({
   message,
   onRetry,
+  reload = false,
 }: {
   message: string | null;
   onRetry?: () => void;
+  /** Show a Reload button (the page is out of date). */
+  reload?: boolean;
 }) {
   useI18n();
   if (!message) return null;
@@ -172,6 +175,16 @@ export function ErrorBanner({
       {onRetry ? (
         <Button variant="ghost" className="h-8 border border-danger/20 text-danger-dark hover:bg-danger/10 px-3 py-1" onClick={onRetry}>
           {T.common.retry}
+        </Button>
+      ) : null}
+      {reload ? (
+        <Button
+          variant="ghost"
+          className="h-8 border border-danger/20 text-danger-dark hover:bg-danger/10 px-3 py-1"
+          onClick={() => window.location.reload()}
+          data-testid="reload-page"
+        >
+          {T.common.reloadPage}
         </Button>
       ) : null}
     </div>
@@ -501,7 +514,7 @@ export function ChoiceCards<T extends string>({
   name: string;
   value: T | null;
   onChange: (value: T) => void;
-  options: Array<{ value: T; label: string; hint?: string; tone?: keyof typeof CALLOUT_TONES }>;
+  options: Array<{ value: T; label: string; hint?: string; tone?: keyof typeof CALLOUT_TONES; disabled?: boolean }>;
 }) {
   useI18n();
   return (
@@ -512,7 +525,8 @@ export function ChoiceCards<T extends string>({
           <label
             key={option.value}
             className={cn(
-              "min-h-12 cursor-pointer rounded-lg border-2 p-4 transition-all duration-200",
+              "min-h-12 rounded-lg border-2 p-4 transition-all duration-200",
+              option.disabled && !selected ? "cursor-not-allowed opacity-60" : "cursor-pointer",
               selected ? "border-primary bg-primary-light/40 shadow-sm" : "border-line bg-surface hover:border-primary/30 hover:bg-subtle/50"
             )}
           >
@@ -520,7 +534,9 @@ export function ChoiceCards<T extends string>({
               <input
                 type="radio"
                 name={name}
+                value={option.value}
                 checked={selected}
+                disabled={option.disabled && !selected}
                 onChange={() => onChange(option.value)}
                 className="mt-0.5 size-4.5 shrink-0 accent-primary"
               />

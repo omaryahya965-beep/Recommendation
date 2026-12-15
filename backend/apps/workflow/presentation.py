@@ -37,6 +37,7 @@ from apps.audits.models import (
 )
 
 from . import guards
+from .overdue import days_overdue, is_overdue_on, overdue_q  # noqa: F401  (overdue_q re-exported)
 
 S = Recommendation.Status
 R = User.Role
@@ -159,6 +160,7 @@ PRIMARY_ACTION_ORDER = (
     "review_implementation",
     "verify",
     "submit_for_closure",
+    "return_to_verification",
     "council_closure",
     "mark_implemented",
     "upload_evidence",
@@ -190,6 +192,21 @@ def statuses_for_stage(stage_id: str) -> list[str]:
 # ---------------------------------------------------------------------------
 # SQL: annotate a recommendation queryset with the same facts
 # ---------------------------------------------------------------------------
+def _held_deadline_expression():
+    """The deadline the department was last held to, whatever the status:
+    the audit-set deadline after a partial/insufficient verification, else
+    the plan date (G3: "late in review")."""
+    return Case(
+        When(
+            latest_verification_decision__in=RETURNED_WORK_DECISIONS,
+            latest_verification_deadline__isnull=False,
+            then=F("latest_verification_deadline"),
+        ),
+        default=F("action_plan__target_date"),
+        output_field=DateField(),
+    )
+
+
 def _binding_deadline_expression():
     return Case(
         When(
@@ -228,13 +245,9 @@ def annotate_workflow(queryset):
         latest_verification_deadline=Subquery(latest.values("action_deadline")[:1]),
         status_entered_at=Coalesce(Subquery(entered.values("created_at")[:1]), F("created_at")),
     )
-    return queryset.annotate(binding_deadline=_binding_deadline_expression())
-
-
-def overdue_q(today=None) -> Q:
-    """Department overdue, for an `annotate_workflow` queryset."""
-    today = today or timezone.localdate()
-    return Q(status__in=DEPARTMENT_DEADLINE_STATUSES, binding_deadline__lt=today)
+    return queryset.annotate(
+        binding_deadline=_binding_deadline_expression(), held_deadline=_held_deadline_expression()
+    )
 
 
 def waiting_longer_than_q(days: int, today=None) -> Q:
@@ -264,10 +277,15 @@ def waiting_on_q(side: str) -> Q:
 
 
 def my_turn_q(user) -> Q:
-    """Cases waiting on this user's role (row scoping still applies on top)."""
+    """Cases waiting on this user's role (row scoping still applies on top).
+
+    Internal audit (D1): "awaiting you" is the four review queues, exactly
+    the dashboard's tile and the sidebar badge. Drafts are the auditor's own
+    unsent work (the Draft reports list) and a report ready for the Council
+    is a report action (the Reports badge), so neither is counted here."""
     role = getattr(user, "role", None)
     if role == R.AUDIT:
-        return waiting_on_q("audit")
+        return Q(status__in=AUDIT_QUEUE_STATUSES)
     if role == R.COUNCIL:
         return waiting_on_q("council")
     statuses = [status for status, next_role in NEXT_ROLE.items() if next_role == role]
@@ -333,7 +351,7 @@ def is_department_overdue(rec, today=None) -> bool:
     if rec.status not in DEPARTMENT_DEADLINE_STATUSES:
         return False
     deadline, _source = binding_deadline(rec)
-    return bool(deadline and deadline < (today or timezone.localdate()))
+    return is_overdue_on(rec.status, deadline, today or timezone.localdate())
 
 
 def waiting_on(rec) -> str:
@@ -371,8 +389,7 @@ def facts(rec, today=None) -> dict:
         return cached
     today = today or timezone.localdate()
     deadline, source = binding_deadline(rec)
-    department_owned = rec.status in DEPARTMENT_DEADLINE_STATUSES
-    overdue = bool(department_owned and deadline and deadline < today)
+    overdue = is_overdue_on(rec.status, deadline, today)
     response_overdue = bool(rec.status in RESPONSE_STATUSES and deadline and deadline < today)
     since = waiting_since(rec)
     since_date = timezone.localtime(since).date() if since else None
@@ -387,7 +404,7 @@ def facts(rec, today=None) -> dict:
         "deadline_source": source,
         "original_target_date": plan.target_date if plan is not None else None,
         "is_overdue": overdue,
-        "days_overdue": (today - deadline).days if overdue else 0,
+        "days_overdue": days_overdue(rec.status, deadline, today),
         "due_in_days": (deadline - today).days if deadline and not overdue and not response_overdue else None,
         "response_overdue": response_overdue,
         "waiting_since": since,
@@ -403,7 +420,7 @@ def is_my_turn(rec, user) -> bool:
         return False
     side = waiting_on(rec)
     if role == R.AUDIT:
-        return side == "audit"
+        return rec.status in AUDIT_QUEUE_STATUSES
     if role == R.COUNCIL:
         return side == "council"
     if next_role(rec) != role:
@@ -518,6 +535,117 @@ def outstanding_request(rec):
     }
 
 
+# Statuses in which a send-back is still being worked on (not resubmitted).
+_REWORK_STATUSES = (S.IN_PROGRESS, S.PARTIAL, S.RETURNED_INSUFFICIENT, S.REOPENED)
+
+
+def _half_up(numerator, denominator):
+    return (2 * numerator + denominator) // (2 * denominator)
+
+
+def completion_percent(status, step_percents, outstanding) -> int:
+    """Completion of the case's work (D26), the one figure the case page,
+    the employee home and the plan timeline show. Closed is 100. Otherwise
+    the mean of the step percentages, plus one open item while a reviewer's
+    send-back (council reopen, partial/insufficient verification, head
+    return) is outstanding and not yet resubmitted: a reopened case is never
+    "100% complete"."""
+    if status == S.CLOSED:
+        return 100
+    if not step_percents:
+        return 0
+    total = sum(max(0, min(100, value)) for value in step_percents)
+    if status in _REWORK_STATUSES and outstanding:
+        return _half_up(total, len(step_percents) + 1)
+    return _half_up(total, len(step_percents))
+
+
+def case_completion(rec) -> int:
+    plan = _plan(rec)
+    steps = list(plan.steps.all()) if plan is not None else []
+    percents = [100 if step.is_done else step.progress_percent for step in steps]
+    outstanding = rec.status in _REWORK_STATUSES and outstanding_request(rec) is not None
+    return completion_percent(rec.status, percents, outstanding)
+
+
+def _latest_council_closure_pk(rec):
+    from .models import ApprovalRecord
+
+    records = [
+        record for record in rec.approvals.all()
+        if record.approval_type == ApprovalRecord.ApprovalType.CLOSURE_COUNCIL
+    ]
+    return max(records, key=lambda record: (record.created_at, record.pk)).pk if records else None
+
+
+def approval_outcome(record, rec) -> str:
+    """What a formal decision did (D26). Closing is terminal, so a council
+    closure decision closed the case only if it is the latest one and the
+    case is closed; every other one was a reopen."""
+    from .models import ApprovalRecord
+
+    kind = record.approval_type
+    if kind == ApprovalRecord.ApprovalType.CLOSURE_COUNCIL:
+        return "closed" if rec.status == S.CLOSED and record.pk == _latest_council_closure_pk(rec) else "reopened"
+    if kind == ApprovalRecord.ApprovalType.HEAD_IMPLEMENTATION_RETURN:
+        return "returned"
+    return "approved"
+
+
+# Audit returns are status changes, not approval records (D3).
+_RETURN_ACTIONS = {
+    "audit_rejected_response": "response_review",
+    "action_plan_revision_requested": "plan_review",
+}
+
+
+def decision_log(rec) -> list[dict]:
+    """Every decision on the case, newest first: formal approvals (with their
+    outcome), audit returns of the response or the plan, and verification
+    decisions. The one list the Decisions panel shows (D3, D26)."""
+
+    def who(person):
+        return (person.full_name_ar or person.username) if person else None
+
+    entries = []
+    for record in rec.approvals.all():
+        entries.append({
+            "id": f"approval-{record.pk}",
+            "kind": record.approval_type,
+            "outcome": approval_outcome(record, rec),
+            "by": who(record.approved_by),
+            "by_role": getattr(record.approved_by, "role", None),
+            "at": record.created_at,
+            "notes": record.notes,
+        })
+    for decision in rec.verifications.all():
+        entries.append({
+            "id": f"verification-{decision.pk}",
+            "kind": "verification",
+            "outcome": decision.decision,
+            "by": who(decision.reviewed_by),
+            "by_role": getattr(decision.reviewed_by, "role", None),
+            "at": decision.created_at,
+            "notes": decision.rejection_reason or decision.notes,
+        })
+    for entry in rec.trail_entries.all():
+        kind = _RETURN_ACTIONS.get(entry.action)
+        if kind:
+            entries.append({
+                "id": f"trail-{entry.pk}",
+                "kind": kind,
+                "outcome": "returned",
+                "by": who(entry.user),
+                "by_role": getattr(entry.user, "role", None),
+                "at": entry.created_at,
+                "notes": (entry.metadata or {}).get("notes") or "",
+            })
+    entries.sort(key=lambda item: (item["at"], item["id"]), reverse=True)
+    for item in entries:
+        item["at"] = item["at"].isoformat()
+    return entries
+
+
 def workflow_block(rec, user) -> dict:
     """The `workflow` object of the case detail API."""
     data = facts(rec)
@@ -551,6 +679,7 @@ def workflow_block(rec, user) -> dict:
         "report_action": _report_action(rec, user),
         "combined_closure_available": any(item.id == "verify" and item.enabled for item in actions),
         "outstanding_request": outstanding_request(rec),
+        "completion": case_completion(rec),
     }
 
 

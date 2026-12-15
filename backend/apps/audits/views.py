@@ -234,7 +234,7 @@ class RecommendationViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ("create", "update", "partial_update", "review",
                            "review_plan", "verify", "confirm_recurrence",
-                           "submit_for_closure"):
+                           "submit_for_closure", "return_to_verification"):
             return [IsAudit()]
         if self.action in ("respond", "submit_plan", "review_implementation"):
             return [IsDepartmentHead()]
@@ -494,11 +494,19 @@ class RecommendationViewSet(viewsets.ModelViewSet):
         serializer = VerifyInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        if "criteria" not in request.data and (data.get("send_to_council") or data.get("decision") == "sufficient"):
+            # Review G3 (finding 5): a page loaded before the criteria rule
+            # sends no `criteria` key. The rule stands; the page must reload.
+            raise WorkflowError(
+                "This page is out of date. Reload it and record the decision again.",
+                code="client_out_of_date",
+            )
         if data.get("send_to_council"):
             services.verify_and_submit_for_closure(
                 recommendation, request.user,
                 notes=data.get("notes", ""),
                 closure_notes=data.get("closure_notes", ""),
+                criteria=data.get("criteria") or {},
             )
         else:
             services.verify(
@@ -509,6 +517,7 @@ class RecommendationViewSet(viewsets.ModelViewSet):
                 rejection_reason=data.get("rejection_reason", ""),
                 required_action=data.get("required_action", ""),
                 action_deadline=data.get("action_deadline"),
+                criteria=data.get("criteria") or {},
             )
         return self._detail(request, recommendation)
 
@@ -518,6 +527,17 @@ class RecommendationViewSet(viewsets.ModelViewSet):
         serializer = NotesInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         services.submit_for_closure(
+            recommendation, request.user, notes=serializer.validated_data.get("notes", "")
+        )
+        return self._detail(request, recommendation)
+
+    @action(detail=True, methods=["post"], url_path="return-to-verification")
+    @reject_duplicates
+    def return_to_verification(self, request, pk=None):
+        recommendation = self.get_object()
+        serializer = NotesInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        services.return_to_verification(
             recommendation, request.user, notes=serializer.validated_data.get("notes", "")
         )
         return self._detail(request, recommendation)

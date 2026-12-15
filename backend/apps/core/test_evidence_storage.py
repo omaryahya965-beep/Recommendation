@@ -1,3 +1,4 @@
+from unittest import mock
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, SimpleTestCase, override_settings
 from rest_framework.exceptions import ValidationError
@@ -32,6 +33,10 @@ class CloudinaryUrlShapeTests(SimpleTestCase):
     def setUp(self):
         configure_cloudinary(cloud_name="demo", api_key="key", api_secret="secret")
         self.storage = CloudinaryMediaStorage()
+        # Offline: the delivery-type lookup (D22) never reaches Cloudinary here.
+        lookup = mock.patch("apps.core.cloudinary_storage.stored_delivery_type", return_value="private")
+        lookup.start()
+        self.addCleanup(lookup.stop)
 
     def test_pdf_url_uses_raw_upload_path(self):
         url = self.storage.url("evidence/2026/08/deposit-slip.pdf")

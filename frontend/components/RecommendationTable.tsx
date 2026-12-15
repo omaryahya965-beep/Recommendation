@@ -4,14 +4,30 @@ import Link from "next/link";
 
 import { CaseDue } from "@/components/home/Queues";
 import { MobileRecordCard } from "@/components/mobile/MobileRecordCard";
-import { CellText, LedgerCell, LedgerTable, RecordId } from "@/components/ui/Ledger";
+import { CellText, LedgerCell, LedgerTable, RecordId, ledgerColumns } from "@/components/ui/Ledger";
 import { RiskBadge } from "@/components/ui/RiskBadge";
 import { StatusBadge } from "@/components/ui/StampBadge";
 import { clipTitle } from "@/lib/finding";
-import { formatDate } from "@/lib/format";
-import { T, useI18n } from "@/lib/i18n";
+import { formatTableDate } from "@/lib/format";
+import { RISK_LABELS, T, useI18n } from "@/lib/i18n";
 import type { RecommendationListItem } from "@/lib/types";
 import { STATUS_NEXT_ACTION } from "@/lib/workflow";
+import { dateColumnPx, recordColumnPx, riskColumnPx, statusColumnPx, useFontsReady } from "@/lib/tableMetrics";
+import { CARDS_BELOW_TABLE, TABLE_VIEW, useFitsWidth } from "@/lib/tableLayout";
+
+/** The same badge in the card and the table (review G6): only a recurrence
+ * that audit has not confirmed yet is flagged. */
+export function showsRecurrenceBadge(item: Pick<RecommendationListItem, "is_recurring" | "recurrence_confirmed">) {
+  return Boolean(item.is_recurring && !item.recurrence_confirmed);
+}
+
+function RecurrenceBadge() {
+  return (
+    <span className="inline-flex rounded-md bg-ai-light px-1.5 py-0.5 text-[10px] font-medium text-ai-dark" data-testid="recurrence-badge">
+      {T.common.recurringBadge}
+    </span>
+  );
+}
 
 export function RecommendationTable({
   items,
@@ -22,6 +38,7 @@ export function RecommendationTable({
   detailHref: (item: RecommendationListItem) => string;
   showDepartment?: boolean;
 }) {
+  useFontsReady(); // G6: measure columns in the web font, not the fallback
   useI18n();
   const headers = [
     T.table.number,
@@ -29,16 +46,32 @@ export function RecommendationTable({
     ...(showDepartment ? [T.common.department] : []),
     T.common.risk,
     T.common.status,
-    T.common.responsible,
     // The server's binding deadline and its owner rule (W1/W2), as in the
     // register: a case waiting on audit or the council is never shown late.
     T.workflow.bindingDeadline,
-    T.table.action,
   ];
 
+  const widths = [
+    recordColumnPx(),
+    undefined,
+    ...(showDepartment ? ["7.5rem"] : []),
+    riskColumnPx(Object.values(RISK_LABELS)),
+    statusColumnPx(),
+    Math.max(dateColumnPx(), 120),
+  ];
+  // G6: this table is embedded in columns of different widths (the council's
+  // pending reports, the AI insights), so it shows when its measured minimum
+  // width fits the space it has; before that is known, from 1280 px.
+  const { ref, fits } = useFitsWidth<HTMLDivElement>(ledgerColumns(headers, widths).minWidth);
+  const cardsClass = fits === null ? CARDS_BELOW_TABLE : fits ? "hidden" : "";
+  const tableClass = fits === null ? TABLE_VIEW : fits ? "" : "hidden";
+
   return (
-    <>
-      <ul className="space-y-3 xl:hidden">
+    <div ref={ref} className="min-w-0">
+      {/* G6: the responsible employee is the title's second line, so the
+          table fits the 1280 px content width in both languages (the same
+          columns as the register); below 1280 px, the card list. */}
+      <ul className={`space-y-3 ${cardsClass}`} data-testid="case-cards">
         {items.map((item) => (
           <li key={item.id}>
             <MobileRecordCard
@@ -54,34 +87,37 @@ export function RecommendationTable({
               dueBadge={<CaseDue item={item} />}
               overdue={item.overdue}
               actionLabel={STATUS_NEXT_ACTION[item.status]?.action ?? T.table.view}
-              extra={
-                item.is_recurring ? (
-                  <p className="text-[13px] text-ink-soft">{T.common.recurringBadge}</p>
-                ) : null
-              }
+              badges={showsRecurrenceBadge(item) ? <RecurrenceBadge /> : null}
             />
           </li>
         ))}
       </ul>
-      <div className="hidden xl:block">
+      <div className={tableClass}>
         <LedgerTable
           headers={headers}
-          widths={["7rem", undefined, ...(showDepartment ? ["8rem"] : []), "7.5rem", "11rem", "7rem", "10.5rem", "4.5rem"]}
-          minWidth="60rem"
+          widths={widths}
           empty={T.common.noResults}
         >
           {items.map((item) => (
             <tr key={item.id} className="hover:bg-primary-light/60">
               <LedgerCell mono>
-                <RecordId id={item.id} />
+                <Link href={detailHref(item)} className="hover:underline">
+                  <RecordId id={item.id} />
+                </Link>
               </LedgerCell>
               <LedgerCell>
                 <Link href={detailHref(item)} className="block min-w-0 hover:text-primary-dark hover:underline">
                   <CellText text={item.title} />
                 </Link>
-                {item.is_recurring && !item.recurrence_confirmed ? (
-                  <span className="mt-1 inline-flex rounded-md bg-ai-light px-1.5 py-0.5 text-[10px] font-medium text-ai-dark">
-                    {T.common.recurringBadge}
+                {item.responsible_employee ? (
+                  <CellText
+                    text={`${T.common.responsible}: ${item.responsible_employee}`}
+                    className="mt-0.5 text-[11.5px] text-ink-soft"
+                  />
+                ) : null}
+                {showsRecurrenceBadge(item) ? (
+                  <span className="mt-1 block">
+                    <RecurrenceBadge />
                   </span>
                 ) : null}
               </LedgerCell>
@@ -94,30 +130,22 @@ export function RecommendationTable({
                 <RiskBadge level={item.risk_level} />
               </LedgerCell>
               <LedgerCell>
-                <StatusBadge status={item.status} wrap />
-              </LedgerCell>
-              <LedgerCell>
-                <CellText text={item.responsible_employee ?? "—"} lines={2} />
+                <StatusBadge status={item.status} fit />
               </LedgerCell>
               <LedgerCell mono>
                 {item.deadline ? (
                   <span className="flex flex-col items-start gap-1">
-                    <time className="whitespace-nowrap" dir="ltr">{formatDate(item.deadline)}</time>
+                    <time className="whitespace-nowrap" dir="ltr">{formatTableDate(item.deadline)}</time>
                     <CaseDue item={item} />
                   </span>
                 ) : (
                   <span className="text-muted">—</span>
                 )}
               </LedgerCell>
-              <LedgerCell>
-                <Link href={detailHref(item)} className="text-[12px] font-medium text-primary-dark hover:underline">
-                  {T.table.view}
-                </Link>
-              </LedgerCell>
             </tr>
           ))}
         </LedgerTable>
       </div>
-    </>
+    </div>
   );
 }

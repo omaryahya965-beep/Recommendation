@@ -10,6 +10,29 @@ export function planProgress(plan: ActionPlan | null | undefined): number {
   return Math.round(total / plan.steps.length);
 }
 
+/**
+ * Completion of the case's work (D26). Plan steps, plus one open item while a
+ * reviewer's send-back (council reopen, partial/insufficient verification,
+ * head return) is outstanding and the work has not been resubmitted: a
+ * reopened case is never "100% complete".
+ * Closed is 100.
+ */
+export function caseCompletion(rec: {
+  status: string;
+  action_plan: ActionPlan | null;
+  workflow?: { outstanding_request?: unknown; completion?: number } | null;
+}): number {
+  // The server's figure (presentation.case_completion) when present.
+  if (typeof rec.workflow?.completion === "number") return rec.workflow.completion;
+  if (rec.status === "closed") return 100;
+  const steps = rec.action_plan?.steps ?? [];
+  if (!steps.length) return 0;
+  const progress = planProgress(rec.action_plan);
+  const working = ["in_progress", "partial", "returned_insufficient", "reopened"].includes(rec.status);
+  if (!working || !rec.workflow?.outstanding_request) return progress;
+  return Math.round((progress * steps.length) / (steps.length + 1));
+}
+
 export type StepState = "done" | "active" | "blocked" | "pending";
 
 /**

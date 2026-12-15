@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseSearch, searchListUrl } from "./searchQuery";
+import { matchesQuery, parseSearch, searchListUrl } from "./searchQuery";
 
 describe("parseSearch", () => {
   it("reads case references in every written form", () => {
@@ -21,5 +21,22 @@ describe("parseSearch", () => {
     expect(searchListUrl({ kind: "text", text: "ضبط السلف" })).toBe(
       `/api/recommendations/?search=${encodeURIComponent("ضبط السلف")}&page_size=8`
     );
+  });
+});
+
+describe("matchesQuery (D20)", () => {
+  const report = (id: number) => ({ kind: "report" as const, id });
+  it("RPT-5 is report 5 only", () => {
+    for (const q of ["RPT-5", "rpt5", "RPT-0005"]) {
+      expect(matchesQuery(q, report(5), ["Cash audit"])).toBe(true);
+      expect(matchesQuery(q, report(45), ["Cash audit"])).toBe(false);
+      expect(matchesQuery(q, report(35), ["Cash audit"])).toBe(false);
+    }
+  });
+  it("a bare number is exact, words are partial", () => {
+    expect(matchesQuery("5", report(5), [])).toBe(true);
+    expect(matchesQuery("5", report(45), ["Report 5 of the year"])).toBe(false);
+    expect(matchesQuery("cash", report(45), ["Cash audit"])).toBe(true);
+    expect(matchesQuery("REC-5", report(5), [])).toBe(false);
   });
 });

@@ -46,6 +46,7 @@ const KNOWN_ACTIONS: CaseActionId[] = [
   "review_implementation",
   "verify",
   "submit_for_closure",
+  "return_to_verification",
   "council_closure",
   "confirm_recurrence",
 ];

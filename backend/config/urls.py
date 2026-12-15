@@ -20,6 +20,7 @@ from apps.accounts.views import (
     RefreshView,
 )
 from apps.audits.views import AuditReportViewSet, PendingApprovalsView, RecommendationViewSet
+from apps.core.csp_report import CspReportView
 from apps.core.views import AnalyticsView, DashboardView, NavCountsView, HealthView, TeamWorkloadView
 from apps.core.media_views import EvidenceDownloadView, MediaSignView
 from apps.followup.views import FollowUpReportViewSet
@@ -36,8 +37,11 @@ router.register("reminder-rules", ReminderRuleViewSet, basename="reminder-rule")
 router.register("followup-reports", FollowUpReportViewSet, basename="followup-report")
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
+    # D29: configurable (DJANGO_ADMIN_PATH); "admin/" when unset.
+    path(settings.ADMIN_URL_PATH, admin.site.urls),
     path("api/auth/login/", LoginView.as_view(), name="login"),
+    # G5: Content-Security-Policy violation reports (unauthenticated, throttled).
+    path("api/csp-report/", CspReportView.as_view(), name="csp-report"),
     # RefreshView carries SafeTokenRefreshSerializer: a refresh token whose user
     # row is gone must be 401, not a 500 from SimpleJWT's bare .get().
     path("api/auth/refresh/", RefreshView.as_view(), name="token-refresh"),

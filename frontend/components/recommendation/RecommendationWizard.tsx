@@ -23,6 +23,7 @@ import {
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { api, errorMessage, fetchAllPages } from "@/lib/api";
+import { integerInRange } from "@/lib/validation";
 import { invalidateRecommendationViews } from "@/lib/queryPolicy";
 import {
   composeFinding,
@@ -131,7 +132,10 @@ export function RecommendationWizard({
   const [finding, setFinding] = useState<FindingDraft>(initial.finding);
   const [rootCause, setRootCause] = useState(initial.rootCause);
   const [risk, setRisk] = useState<"high" | "medium" | "low">(initial.risk);
-  const [priority, setPriority] = useState(initial.priority);
+  // D2: the typed text is kept as typed; the number is derived and checked.
+  const [priorityText, setPriorityText] = useState(String(initial.priority));
+  const priorityCheck = integerInRange(priorityText, 0, 100, T.create.priorityScore);
+  const priority = priorityCheck.value ?? initial.priority;
   const [savedId, setSavedId] = useState<number | null>(null);
 
   const { data: reports, isLoading } = useQuery({
@@ -166,7 +170,7 @@ export function RecommendationWizard({
       ? composeFinding(finding) !== composeFinding(initial.finding) ||
         rootCause !== initial.rootCause ||
         risk !== initial.risk ||
-        priority !== initial.priority
+        priorityText !== String(initial.priority)
       : rootCause.trim().length > 0 || sections.some((section) => finding[section.id].trim()));
   useUnsavedChanges(dirty);
 
@@ -174,6 +178,7 @@ export function RecommendationWizard({
   // The sections are saved as one text; the API caps it (lib/limits.ts).
   const tooLong = text.length > RECOMMENDATION_TEXT_MAX;
   if (!reportId) missing.push(T.create.report);
+  if (priorityCheck.error) missing.push(T.create.priorityScore);
   for (const section of sections) {
     if (section.required && !finding[section.id].trim()) missing.push(section.label);
   }
@@ -212,7 +217,7 @@ export function RecommendationWizard({
   const canAdvance = () => {
     if (step === 0) return Boolean(reportId);
     if (step === 1) return Boolean(finding.condition.trim());
-    if (step === 2) return true;
+    if (step === 2) return !priorityCheck.error;
     if (step === 3) return Boolean(finding.statement.trim());
     return true;
   };
@@ -221,7 +226,7 @@ export function RecommendationWizard({
     setFinding(EMPTY_FINDING);
     setRootCause("");
     setRisk("medium");
-    setPriority(50);
+    setPriorityText("50");
     setSavedId(null);
     setStep(1);
   };
@@ -299,7 +304,7 @@ export function RecommendationWizard({
                   <DataField label={T.create.engagement}>
                     <span className="font-semibold text-ink">{REPORT_TYPE_LABELS[report.engagement_type]}</span>
                   </DataField>
-                  <DataField label={T.common.targetDate}>
+                  <DataField label={T.reportView.responseDeadline}>
                     <span className="font-mono text-ink-soft" dir="ltr">{formatDate(report.response_deadline)}</span>
                   </DataField>
                   <DataField label={T.create.auditor}>
@@ -395,20 +400,33 @@ export function RecommendationWizard({
                 max={100}
                 step={5}
                 value={priority}
-                onChange={(event) => setPriority(Number(event.target.value))}
+                onChange={(event) => {
+                  create.reset();
+                  setPriorityText(event.target.value);
+                }}
                 className="h-2 flex-1 accent-primary bg-line rounded-lg appearance-none cursor-pointer"
                 aria-label={T.create.priorityScore}
               />
               <TextInput
-                type="number"
-                min={0}
-                max={100}
+                type="text"
+                inputMode="numeric"
                 dir="ltr"
-                value={priority}
-                onChange={(event) => setPriority(Number(event.target.value))}
+                name="priority_score_text"
+                value={priorityText}
+                aria-invalid={priorityCheck.error ? true : undefined}
+                aria-describedby={priorityCheck.error ? "priority-error" : undefined}
+                onChange={(event) => {
+                  create.reset();
+                  setPriorityText(event.target.value);
+                }}
                 className="w-20 text-center font-bold font-mono"
               />
             </div>
+            {priorityCheck.error ? (
+              <p id="priority-error" role="alert" className="mt-2 text-xs font-semibold text-danger">
+                {priorityCheck.error}
+              </p>
+            ) : null}
             <p className="mt-2 text-xs text-muted">{T.create.priorityHint}</p>
           </Field>
 
@@ -460,7 +478,7 @@ export function RecommendationWizard({
               <Callout tone="success" icon={<Check className="size-4.5" />} title={T.create.allComplete} className="border-s-4 shadow-sm">
                 {optionalGaps.length ? (
                   <p className="text-[13.5px] font-medium">
-                    {T.create.optionalMissing}: {optionalGaps.join(T.common.listSep)}
+                    {T.create.optionalMissing.replace("{sections}", optionalGaps.join(T.common.listSep))}
                   </p>
                 ) : null}
               </Callout>
@@ -472,7 +490,7 @@ export function RecommendationWizard({
             <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 bg-subtle/30 rounded-xl p-4 border border-line">
               <DataField label={T.create.report}><span className="font-bold text-navy">{report?.title ?? "—"}</span></DataField>
               <DataField label={T.response.responsibleParty}><span className="font-bold text-navy">{report?.department_name ?? "—"}</span></DataField>
-              <DataField label={T.common.targetDate}>
+              <DataField label={T.reportView.responseDeadline}>
                 <span className="font-mono text-ink-soft" dir="ltr">{formatDate(report?.response_deadline)}</span>
               </DataField>
               <DataField label={T.create.riskLevel}><span className="font-bold text-navy">{RISK_LABELS[risk]}</span></DataField>

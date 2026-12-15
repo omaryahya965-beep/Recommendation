@@ -6,13 +6,14 @@ import type { ReactNode } from "react";
 
 import { Button, Callout } from "@/components/ui/Base";
 import { CellText, LedgerCell, LedgerTable, RecordId } from "@/components/ui/Ledger";
+import { CARDS_BELOW_TABLE, TABLE_VIEW } from "@/lib/tableLayout";
 import { RiskBadge } from "@/components/ui/RiskBadge";
 import { StatusBadge } from "@/components/ui/StampBadge";
 import { loadAuth } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { caseTitle } from "@/lib/finding";
-import { dayCount, formatDate, formatNumber, plural } from "@/lib/format";
-import { STATUS_LABELS, T, useI18n } from "@/lib/i18n";
+import { dayCount, formatDate, formatNumber, formatTableDate, plural } from "@/lib/format";
+import { RISK_LABELS, STATUS_LABELS, T, useI18n } from "@/lib/i18n";
 import type {
   FollowUpExecutiveSummary,
   FollowUpItem,
@@ -21,6 +22,7 @@ import type {
   User,
 } from "@/lib/types";
 import { localizedWorkflowStages } from "@/lib/workflow";
+import { dateColumnPx, recordColumnPx, riskColumnPx, statusColumnPx, useFontsReady } from "@/lib/tableMetrics";
 
 export function recommendationHref(id: number) {
   const role = loadAuth()?.user.role;
@@ -103,6 +105,26 @@ function StageBars({ byStage }: { byStage: Partial<Record<StageId, number>> }) {
   );
 }
 
+/** Review G7: a row rebuilt from incomplete history says so, with why. */
+function ReconstructedBadge({ item }: { item: FollowUpItem }) {
+  const { locale } = useI18n();
+  if (!item.reconstructed?.length) return null;
+  const reasons = item.reconstructed
+    .map((reason) => (T.followup.reconstructedReasons as Record<string, string>)[reason] ?? reason)
+    .join(locale === "ar" ? "، " : ", ");
+  const hint = T.followup.reconstructedHint.replace("{reasons}", reasons);
+  return (
+    <span
+      className="mt-1 inline-flex items-center rounded-md border border-warning/30 bg-warning-light px-1.5 py-0.5 text-[10.5px] font-bold text-warning-dark"
+      title={hint}
+      aria-label={`${T.followup.reconstructed}: ${hint}`}
+      data-testid="reconstructed-badge"
+    >
+      {T.followup.reconstructed}
+    </span>
+  );
+}
+
 function CaseTable({
   items,
   showDeadline,
@@ -112,8 +134,46 @@ function CaseTable({
   showDeadline: boolean;
   legacy?: boolean;
 }) {
+  useFontsReady(); // G6: measure columns in the web font, not the fallback
   useI18n();
+  const dateOf = (item: FollowUpItem) =>
+    showDeadline ? (legacy ? item.target_date : (item.deadline ?? null)) : (item.closed_at ?? null);
+  const lateChip = (item: FollowUpItem) =>
+    showDeadline && item.overdue ? (
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-danger-light px-2 py-0.5 text-[11.5px] font-bold text-danger-dark">
+        <AlertTriangle className="size-3 shrink-0" aria-hidden />
+        <span className="truncate">{T.followup.daysLate.replace("{days}", dayCount(item.days_overdue ?? 0, "accusative"))}</span>
+      </span>
+    ) : null;
   return (
+    <>
+    {/* D4/D9: below 1280 px a card per case, so no column is ever hidden. */}
+    <ul className={`space-y-2.5 ${CARDS_BELOW_TABLE}`} data-testid="followup-cards">
+      {items.map((item) => (
+        <li key={item.id} className="rounded-xl border border-line bg-surface p-3.5">
+          <Link href={recommendationHref(item.id)} className="flex min-w-0 items-start gap-2 hover:text-primary-dark">
+            <RecordId id={item.id} />
+            <span className="line-clamp-2 min-w-0 font-medium text-ink [overflow-wrap:anywhere]">
+              <bdi>{itemTitle(item)}</bdi>
+            </span>
+          </Link>
+          <p className="mt-1 truncate text-[12px] text-muted">
+            {item.department}
+            {item.responsible ? ` · ${item.responsible}` : ""}
+          </p>
+          <ReconstructedBadge item={item} />
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <StatusBadge status={item.status} fit />
+            <RiskBadge level={item.risk_level} />
+            <time className="font-mono text-[12px] text-ink-soft" dir="ltr">
+              {formatTableDate(dateOf(item))}
+            </time>
+            {lateChip(item)}
+          </div>
+        </li>
+      ))}
+    </ul>
+    <div className={TABLE_VIEW}>
     <LedgerTable
       headers={[
         T.table.number,
@@ -123,9 +183,15 @@ function CaseTable({
         T.followup.statusAsOf,
         showDeadline ? T.followup.deadlineCol : T.common.date,
       ]}
-      // Fits a 1024 px screen; narrower, the table scrolls inside its card.
-      widths={["7rem", undefined, "8rem", "7.5rem", "10rem", "10.5rem"]}
-      minWidth="52rem"
+      // D4/D9: status and date columns fit the longest label and date on one line.
+      widths={[
+        recordColumnPx(),
+        undefined,
+        "7.5rem",
+        riskColumnPx(Object.values(RISK_LABELS)),
+        statusColumnPx(),
+        Math.max(dateColumnPx(), 120),
+      ]}
       empty={T.followup.nothing}
     >
       {items.map((item) => {
@@ -142,6 +208,7 @@ function CaseTable({
                 <CellText text={itemTitle(item)} />
               </Link>
               {item.responsible ? <CellText text={item.responsible} className="mt-0.5 text-[12px] text-muted" /> : null}
+              <ReconstructedBadge item={item} />
             </LedgerCell>
             <LedgerCell>
               <CellText text={item.department} lines={2} />
@@ -150,36 +217,24 @@ function CaseTable({
               <RiskBadge level={item.risk_level} />
             </LedgerCell>
             <LedgerCell>
-              {item.status_label ? (
-                <CellText text={item.status_label} lines={2} className="text-[13px] font-semibold text-navy" />
-              ) : (
-                <StatusBadge status={item.status} wrap />
-              )}
+              {/* The status in the reader's language (the stored label is Arabic only). */}
+              <StatusBadge status={item.status} fit />
             </LedgerCell>
             <LedgerCell mono>
-              {showDeadline ? (
-                <span className="flex flex-col gap-1">
-                  {/* Only a deadline that binds the department; none while it waits on audit/council. */}
-                  <time className="whitespace-nowrap font-mono text-ink-soft" dir="ltr">
-                    {formatDate(legacy ? item.target_date : (item.deadline ?? null))}
-                  </time>
-                  {item.overdue ? (
-                    <span className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-full bg-danger-light px-2 py-0.5 text-[11.5px] font-bold text-danger-dark">
-                      <AlertTriangle className="size-3" aria-hidden />
-                      {T.followup.daysLate.replace("{days}", dayCount(item.days_overdue ?? 0, "accusative"))}
-                    </span>
-                  ) : null}
-                </span>
-              ) : (
-                <time className="font-mono text-ink-soft" dir="ltr">
-                  {formatDate(item.closed_at ?? null)}
+              {/* Only a deadline that binds the department; none while it waits on audit/council. */}
+              <span className="flex min-w-0 flex-col gap-1">
+                <time className="whitespace-nowrap font-mono text-ink-soft" dir="ltr">
+                  {formatTableDate(dateOf(item))}
                 </time>
-              )}
+                {lateChip(item)}
+              </span>
             </LedgerCell>
           </tr>
         );
       })}
     </LedgerTable>
+    </div>
+    </>
   );
 }
 
@@ -368,6 +423,34 @@ export function FollowUpReportView({
       {v2 && snapshot.departments?.length ? (
         <section>
           <SectionTitle>{T.followup.departments}</SectionTitle>
+          <ul className="space-y-2.5 lg:hidden" data-testid="followup-department-cards">
+            {snapshot.departments.map((row) => (
+              <li key={row.department} className="rounded-xl border border-line bg-surface p-3.5">
+                <p className="font-semibold text-ink [overflow-wrap:anywhere]">{row.name}</p>
+                <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-2 text-[12px]">
+                  {(
+                    [
+                      [T.stats.total, row.total],
+                      [T.followup.colOpen, row.open],
+                      [T.followup.colClosedInPeriod, row.closed_in_period],
+                      [T.followup.colOverdue, row.overdue],
+                      [T.followup.colOverdueRate, `${row.overdue_rate}%`],
+                      [T.followup.colMedianDays, row.median_days_overdue],
+                      [T.followup.colExecutionRate, `${row.execution_rate}%`],
+                    ] as const
+                  ).map(([label, value]) => (
+                    <div key={label} className="min-w-0">
+                      <dt className="truncate text-muted">{label}</dt>
+                      <dd className="font-mono font-bold text-navy" dir="ltr">
+                        {value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden lg:block">
           <LedgerTable
             headers={[
               T.common.department,
@@ -400,6 +483,7 @@ export function FollowUpReportView({
               </tr>
             ))}
           </LedgerTable>
+          </div>
         </section>
       ) : null}
 
@@ -451,6 +535,9 @@ export function FollowUpReportView({
           ) : null}
           {totals.history_incomplete ? (
             <p>{plural(totals.history_incomplete, T.followup.footnoteHistory)}</p>
+          ) : null}
+          {totals.reconstructed ? (
+            <p data-testid="footnote-reconstructed">{plural(totals.reconstructed, T.followup.footnoteReconstructed)}</p>
           ) : null}
         </footer>
       ) : null}

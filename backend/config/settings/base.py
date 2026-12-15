@@ -80,9 +80,20 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # D12: strict CSP, nosniff, referrer policy and no framing on /api/.
+    "apps.core.security.ApiSecurityHeadersMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
+
+# D29: the Django admin's URL prefix. Unchanged locally ("admin/"); set
+# DJANGO_ADMIN_PATH in production to move it off the well-known path.
+ADMIN_URL_PATH = (os.environ.get("DJANGO_ADMIN_PATH", "admin/").strip().strip("/") or "admin") + "/"
+if ADMIN_URL_PATH.startswith("api/"):
+    # G5: /api/ responses carry a CSP the admin pages cannot run under.
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("DJANGO_ADMIN_PATH must not start with api/ (see DEPLOY.md).")
 
 TEMPLATES = [
     {
@@ -138,6 +149,8 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         # Credential stuffing guard on login, keyed by client IP.
         "login": os.environ.get("THROTTLE_LOGIN", "10/min"),
+        # CSP violation reports (G5), per IP: one bad page can fire many.
+        "csp_report": os.environ.get("THROTTLE_CSP_REPORT", "60/min"),
         # Token refresh: its own bucket, also per IP. Many colleagues behind
         # one office NAT refresh around the same time.
         "refresh": os.environ.get("THROTTLE_REFRESH", "120/min"),

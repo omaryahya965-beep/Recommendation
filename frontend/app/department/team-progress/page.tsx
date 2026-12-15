@@ -28,8 +28,11 @@ interface EmployeeLoad {
   returned: number;
   awaiting_head_review: number;
   in_review: number;
-  /** Assigned cases already closed, and closed / (closed + open), rounded down. */
+  /** Assigned cases already closed; `assigned` = closed + open, the one
+   *  denominator of the card; completion_rate = closed / assigned, rounded
+   *  to nearest and below 100 while anything is open (D36). */
   completed: number;
+  assigned: number;
   completion_rate: number;
   nearest_deadline: string | null;
   items: RecommendationListItem[];
@@ -66,7 +69,15 @@ function WorkloadCard({ load, limit }: { load: EmployeeLoad; limit: number }) {
           <div>
             <h2 className="font-heading text-[15px] font-semibold text-ink">{load.employee.name}</h2>
             <p className="text-xs text-muted">
-              {T.team.load}: <span className="font-mono" dir="ltr">{load.open}</span>
+              {T.team.load}:{" "}
+              <span className="font-mono" dir="ltr" data-testid="team-assigned">
+                {load.assigned}
+              </span>
+              {" · "}
+              {T.team.openLoad}:{" "}
+              <span className="font-mono" dir="ltr" data-testid="team-open">
+                {load.open}
+              </span>
               {load.nearest_deadline ? (
                 <>
                   {" · "}
@@ -100,7 +111,7 @@ function WorkloadCard({ load, limit }: { load: EmployeeLoad; limit: number }) {
         <p className="mb-1 text-[12px] font-medium text-ink-soft">
           {T.team.completion
             .replace("{done}", String(load.completed))
-            .replace("{total}", String(load.completed + load.open))}
+            .replace("{total}", String(load.assigned))}
         </p>
         <ProgressBar
           value={load.completion_rate}

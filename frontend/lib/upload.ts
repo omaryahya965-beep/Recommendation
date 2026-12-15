@@ -1,5 +1,6 @@
 import { api, ClientError } from "./api";
 import { currentT } from "./i18n/messages";
+import { fileProblem } from "./validation";
 
 export const ALLOWED_UPLOAD_EXTENSIONS = [
   ".pdf",
@@ -47,6 +48,9 @@ export function fileExtension(name: string): string {
 
 export function validateSelectedFile(file: File, maxBytes: number): string | null {
   const T = currentT();
+  // D7: a 0-byte file is refused when chosen, not after the upload.
+  const empty = fileProblem(file);
+  if (empty) return empty;
   const ext = fileExtension(file.name);
   if (!ALLOWED_UPLOAD_EXTENSIONS.includes(ext)) {
     return T.evidenceRegister.disallowedType;

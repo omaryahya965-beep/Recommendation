@@ -4,6 +4,8 @@
  */
 export const RECOMMENDATION_TEXT_MAX = 20_000;
 export const NOTE_MAX = 5_000;
+/** AuditReport.title (max_length=255). */
+export const REPORT_TITLE_MAX = 255;
 /** Each of a plan stage's description / expected output / evidence (stored together, ≤ NOTE_MAX). */
 export const STEP_PART_MAX = 1_500;
 /** One assistant question (backend AssistantRequestSerializer). */

@@ -1,12 +1,13 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { SessionNotice } from "@/components/shell/SessionNotice";
 import { UnsavedChangesDialog } from "@/components/shell/UnsavedChangesDialog";
 import { LocaleBridge } from "@/lib/i18n";
 import { GC_TIME } from "@/lib/queryPolicy";
+import { installValidityMessages } from "@/lib/validation";
 
 export default function Providers({ children }: { children: React.ReactNode }) {
   // Per-resource freshness lives in lib/queryPolicy.ts. Focus refetching is
@@ -19,6 +20,8 @@ export default function Providers({ children }: { children: React.ReactNode }) {
         },
       })
   );
+  // D5: native validation bubbles in the UI language, for every form.
+  useEffect(() => installValidityMessages(), []);
   return (
     <QueryClientProvider client={client}>
       <LocaleBridge>

@@ -206,28 +206,30 @@ def department_head_dashboard(request, issued, today):
 def _task_facts(blocks):
     """Plan progress and evidence count for every case listed on the employee home.
 
-    Progress is the mean of the step percentages, a finished step counting as
-    100 — the same figure the case page shows.
+    Progress is `case_completion`, the same figure the case page shows.
     """
     ids = {item["id"] for block in blocks for item in block["items"]}
     if not ids:
         return {}
     facts = {pk: {"progress": 0, "steps_done": 0, "steps_total": 0, "evidence": 0} for pk in ids}
-    sums = {pk: 0 for pk in ids}
     for row in ActionStep.objects.filter(plan__recommendation_id__in=ids).values(
         "plan__recommendation_id", "is_done", "progress_percent"
     ):
         pk = row["plan__recommendation_id"]
         facts[pk]["steps_total"] += 1
         facts[pk]["steps_done"] += int(row["is_done"])
-        sums[pk] += 100 if row["is_done"] else max(0, min(100, row["progress_percent"]))
     for row in (
         Evidence.objects.filter(recommendation_id__in=ids).values("recommendation_id").annotate(n=Count("id"))
     ):
         facts[row["recommendation_id"]]["evidence"] = row["n"]
-    for pk, fact in facts.items():
-        if fact["steps_total"]:
-            fact["progress"] = round(sums[pk] / fact["steps_total"])
+    # The case page's completion figure (D26), including an open send-back.
+    from apps.workflow.presentation import case_completion
+
+    recs = Recommendation.objects.filter(pk__in=ids).select_related("action_plan").prefetch_related(
+        "action_plan__steps", "verifications", "approvals"
+    )
+    for rec in recs:
+        facts[rec.pk]["progress"] = case_completion(rec)
     return {str(pk): fact for pk, fact in facts.items()}
 
 

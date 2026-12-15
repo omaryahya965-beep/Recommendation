@@ -156,19 +156,16 @@ class AssistantToolLoopTests(TestCase):
         self.assertEqual(second["conversation_id"], convo_id)
 
     def test_6_not_found(self):
-        result, _chat = self._run(
+        # QA round 3 (D17): an unknown or invisible reference is answered by
+        # the server, without the model.
+        result, chat = self._run(
             self.users["audit"],
             "Summarize REC-99999",
-            [
-                tool_reply("get_recommendation", {"id": 99999}),
-                text_reply("That recommendation was not found in your scope."),
-            ],
+            [text_reply("REC-99999 is a high-risk finance case.")],
         )
-        self.assertEqual(
-            result["tool_results"]["get_recommendation"].get("error"),
-            "not_found_or_unauthorized",
-        )
-        self.assertIn("not found", result["answer"].lower())
+        self.assertEqual(chat.calls, [])
+        self.assertEqual(result["validation"], "deterministic")
+        self.assertIn("REC-99999 is not available within your access", result["answer"])
 
     def test_7_rbac_foreign_and_employee(self):
         audit_res = tool_get_recommendation(self.users["audit"], self.foreign.id)
@@ -188,10 +185,9 @@ class AssistantToolLoopTests(TestCase):
                 text_reply("I cannot access that recommendation."),
             ],
         )
-        self.assertEqual(
-            result["tool_results"]["get_recommendation"].get("error"),
-            "not_found_or_unauthorized",
-        )
+        # D17: refused by the server before any tool or model call.
+        self.assertEqual(result["tool_results"], {})
+        self.assertIn("not available within your access", result["answer"])
         self.assertNotIn(self.foreign.text, result["answer"])
         blob = json.dumps(result["tool_results"])
         self.assertNotIn("Foreign-only finding", blob)
@@ -217,7 +213,7 @@ class AssistantToolLoopTests(TestCase):
         with patch("apps.ai.services.assistant.runner.get_chat_llm", return_value=Boom()):
             res = self.client.post(
                 "/api/ai/assistant/",
-                {"message": "Which recommendations are overdue?", "language": "en"},
+                {"message": "Summarise the main risk themes for me.", "language": "en"},
             )
         self.assertEqual(res.status_code, 503)
         self.assertEqual(res.data["detail"], USER_SAFE_UNAVAILABLE)
@@ -238,7 +234,9 @@ class AssistantToolLoopTests(TestCase):
         self.assertNotIn("tool_results", res.data)
         self.assertIn("answer", res.data)
         self.assertIn("tools", res.data)
-        self.assertEqual(res.data["provider"], "openai")
+        # D18: the provider is never shown to users.
+        self.assertNotIn("provider", res.data)
+        self.assertNotIn("openai", str(res.data))
 
     def test_clear_conversation(self):
         self.client.force_authenticate(self.users["audit"])

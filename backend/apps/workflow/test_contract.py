@@ -302,7 +302,8 @@ class CombinedClosureTests(TestCase):
     def test_api_combined_action(self):
         res = client_for(self.users["audit"]).post(
             f"/api/recommendations/{self.rec.id}/verify/",
-            {"decision": "sufficient", "send_to_council": True, "notes": "ok"},
+            {"decision": "sufficient", "send_to_council": True, "notes": "ok",
+             "criteria": dict.fromkeys(("executed", "approved", "applied", "effect", "sufficient", "sustained"), "yes")},
             format="json",
         )
         self.assertEqual(res.status_code, 200, res.data)
