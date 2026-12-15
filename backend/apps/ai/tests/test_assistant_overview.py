@@ -98,3 +98,25 @@ class AssistantOverviewTests(TestCase):
             row = ctx["recommendations"][0]
             for key in ("title", "status", "stage", "department", "risk", "report", "who_acts", "binding_deadline"):
                 self.assertIn(key, row)
+
+    # -- a case named by its title --------------------------------------------
+    def distinctive_words(self, rec, user="audit"):
+        from apps.ai.services.assistant.deterministic import _words
+
+        others = set().union(*(_words(F.title_of(o)) for o in self.visible(user) if o.id != rec.id))
+        return sorted(_words(F.title_of(rec)) - others)
+
+    def test_case_named_by_title_is_answered_like_its_number(self):
+        rec = next(r for r in self.visible("audit") if len(self.distinctive_words(r)) >= 2)
+        words = " ".join(self.distinctive_words(rec)[:2])
+        result = self.ask("audit", f"ما حالة توصية {words}؟")
+        self.assertEqual(result["validation"], "deterministic")
+        self.assertIn(record_code(rec.id), result["answer"])
+        self.assertIn(F.status_text(rec.status, "ar", rec.resolution), result["answer"])
+
+    def test_title_outside_the_users_scope_is_not_matched(self):
+        own = {rec.id for rec in self.visible("head")}
+        rec = next(r for r in self.visible("audit") if r.id not in own and len(self.distinctive_words(r)) >= 2)
+        words = " ".join(self.distinctive_words(rec)[:2])
+        result = self.ask("head", f"ما حالة توصية {words}؟", reply="غير متاحة ضمن صلاحياتك.")
+        self.assertNotIn(record_code(rec.id), result["answer"])
