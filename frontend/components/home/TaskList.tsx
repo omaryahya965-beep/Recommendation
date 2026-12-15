@@ -36,7 +36,8 @@ const GROUP_TONE: Record<TaskGroup["tone"], string> = {
 
 /**
  * Each task once, in its most urgent group: returned to me, overdue, due
- * soon, then the rest in progress. Blocks arrive in deadline order.
+ * soon, then the rest in progress. Within a group the newest arrival comes
+ * first (the server's order, applied before its item limit).
  */
 export function groupTasks(
   blocks: Array<Omit<TaskGroup, "items" | "total"> & { block: ActionCenterBlock | undefined }>

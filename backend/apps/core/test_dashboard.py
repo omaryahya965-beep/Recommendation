@@ -330,3 +330,156 @@ class AuditAwaitingDefinitionTests(TestCase):
             municipality=self.muni, department=self.dept, title="Draft", engagement_type="assurance",
             created_by=self.users["audit"]), text="draft", risk_level="low")
         self.assertEqual(self.numbers(), {"badge": 1, "tile": 1, "register": 1})
+
+
+def set_arrival(rec, days):
+    """The case reached its current stage `days` days ago."""
+    backdate_status(rec, days)
+
+
+class NewestArrivalFirstTests(TestCase):
+    """Every role's action lists lead with the item that reached the user most
+    recently (the time it entered its current status), sorted before the
+    dashboard's item limit."""
+
+    def setUp(self):
+        self.muni, self.dept, self.users, self.report, self.rec = make_world()
+
+    def dashboard(self, user):
+        res = client_for(self.users[user]).get("/api/dashboard/")
+        self.assertEqual(res.status_code, 200)
+        return res.data
+
+    def ids(self, block):
+        return [item["id"] for item in block["items"]]
+
+    def assert_newest_first(self, block):
+        stamps = [item["waiting_since"] for item in block["items"]]
+        self.assertEqual(stamps, sorted(stamps, reverse=True))
+
+    def new_report(self, title, recs=1):
+        report = AuditReport.objects.create(
+            municipality=self.muni, department=self.dept, title=title,
+            engagement_type="assurance", created_by=self.users["audit"],
+        )
+        return report, [
+            Recommendation.objects.create(report=report, text=f"{title} {i}", risk_level="medium")
+            for i in range(recs)
+        ]
+
+    def to_pending_council(self, report, recs):
+        services.submit_report_to_department(report, self.users["audit"])
+        for rec in recs:
+            rec.refresh_from_db()
+            services.submit_response(rec, self.users["head"], decision="agree")
+            rec.refresh_from_db()
+            services.review_response(rec, self.users["audit"], accept=True)
+        services.submit_report_to_council(report, self.users["audit"])
+
+    def to_in_progress(self, report, recs):
+        self.to_pending_council(report, recs)
+        services.ratify_report(report, self.users["council"])
+        from apps.core.testing import plan_data
+
+        for rec in recs:
+            rec.refresh_from_db()
+            services.submit_action_plan(rec, self.users["head"], plan_data(self.users))
+            rec.refresh_from_db()
+            services.review_action_plan(rec, self.users["audit"], approve=True)
+            rec.refresh_from_db()
+
+    # -- department head -------------------------------------------------------
+    def test_head_priorities_newest_first_before_the_item_limit(self):
+        from apps.core.dashboard import ITEM_LIMIT
+
+        recs = [self.rec] + [
+            Recommendation.objects.create(report=self.report, text=f"Finding {i}", risk_level="low")
+            for i in range(ITEM_LIMIT + 1)
+        ]
+        services.submit_report_to_department(self.report, self.users["audit"])
+        # The newest arrival has the highest id and lowest priority, so the old
+        # order (deadline, priority, id) would have cut it off at the limit.
+        for age, rec in enumerate(reversed(recs)):
+            set_arrival(rec, age)
+        block = self.dashboard("head")["action_center"]["responses_needed"]
+        self.assertEqual(block["count"], len(recs))
+        self.assertEqual(len(block["items"]), ITEM_LIMIT)
+        self.assertEqual(block["items"][0]["id"], recs[-1].id)
+        self.assert_newest_first(block)
+
+    def test_returned_response_leads_the_head_priorities(self):
+        second = Recommendation.objects.create(report=self.report, text="Reconcile daily", risk_level="low")
+        services.submit_report_to_department(self.report, self.users["audit"])
+        set_arrival(second, 1)
+        self.rec.refresh_from_db()
+        services.submit_response(self.rec, self.users["head"], decision="agree")
+        self.rec.refresh_from_db()
+        set_arrival(self.rec, 3)
+        services.review_response(self.rec, self.users["audit"], accept=False, notes="Add a timeline")
+        block = self.dashboard("head")["action_center"]["responses_needed"]
+        self.assertEqual(self.ids(block), [self.rec.id, second.id])
+
+    def test_head_plan_and_review_queues_newest_first(self):
+        report, recs = self.new_report("Procurement", recs=2)
+        self.to_pending_council(report, recs)
+        services.ratify_report(report, self.users["council"])
+        set_arrival(recs[1], 4)
+        block = self.dashboard("head")["action_center"]["plans_needed"]
+        self.assertEqual(self.ids(block), [recs[0].id, recs[1].id])
+
+    # -- employee --------------------------------------------------------------
+    def test_employee_tasks_newest_first_and_returned_work_leads(self):
+        report, recs = self.new_report("Payroll", recs=3)
+        self.to_in_progress(report, recs)
+        set_arrival(recs[0], 9)
+        set_arrival(recs[1], 2)
+        set_arrival(recs[2], 6)
+        data = self.dashboard("emp")
+        self.assertEqual(self.ids(data["active_tasks"]), [recs[1].id, recs[2].id, recs[0].id])
+
+        # The oldest task comes back from audit: it leads the returned group.
+        finish_steps_and_evidence(self.users, recs[0])
+        recs[0].refresh_from_db()
+        submit_to_audit(self.users, recs[0])
+        services.verify(
+            recs[0], self.users["audit"], decision="partial", notes="more",
+            rejected_items="list", rejection_reason="incomplete", required_action="complete it",
+            action_deadline=timezone.localdate() + datetime.timedelta(days=10),
+        )
+        data = self.dashboard("emp")
+        self.assertEqual(self.ids(data["action_center"]["returned_for_more_evidence"]), [recs[0].id])
+        self.assert_newest_first(data["active_tasks"])
+
+    # -- council ---------------------------------------------------------------
+    def test_council_reports_by_submission_time_not_last_edit(self):
+        now = timezone.now()
+        reports = []
+        # (days since submitted to the council, days since last edit)
+        for title, submitted, edited in (("A", 1, 10), ("B", 3, 0), ("C", 5, 5)):
+            report, recs = self.new_report(title)
+            self.to_pending_council(report, recs)
+            AuditTrail.objects.filter(report=report, action="report_submitted_to_council").update(
+                created_at=now - datetime.timedelta(days=submitted)
+            )
+            AuditReport.objects.filter(pk=report.pk).update(updated_at=now - datetime.timedelta(days=edited))
+            reports.append(report)
+        expected = [r.id for r in reports]  # A, B, C: most recently submitted first
+        block = self.dashboard("council")["action_center"]["reports_pending_ratification"]
+        self.assertEqual(self.ids(block), expected)
+        res = client_for(self.users["council"]).get("/api/council/pending-approvals/")
+        self.assertEqual([row["id"] for row in res.data], expected)
+
+    def test_council_closures_newest_first(self):
+        report, recs = self.new_report("Stores", recs=2)
+        self.to_in_progress(report, recs)
+        for rec in recs:
+            finish_steps_and_evidence(self.users, rec)
+            rec.refresh_from_db()
+            submit_to_audit(self.users, rec)
+            services.verify(rec, self.users["audit"], decision="sufficient", notes="ok")
+            rec.refresh_from_db()
+            services.submit_for_closure(rec, self.users["audit"], notes="ok")
+        set_arrival(recs[1], 2)
+        set_arrival(recs[0], 7)
+        block = self.dashboard("council")["action_center"]["closures_pending"]
+        self.assertEqual(self.ids(block), [recs[1].id, recs[0].id])

@@ -11,7 +11,8 @@ count is always exact.
 """
 from datetime import timedelta
 
-from django.db.models import Count, F, Min, Q
+from django.db.models import Count, F, Min, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.accounts.models import User
@@ -46,8 +47,12 @@ COUNCIL_DECISION_ACTIONS = {
 
 # Oldest first in a queue: the case that has waited longest is served first.
 BY_WAIT = (F("status_entered_at").asc(), "-priority_score", "id")
-# Newest first: the case that most recently reached the queue leads (audit's
-# work queues, so a new submission is never buried under older ones).
+# Newest first: the case that most recently reached the queue leads, so a new
+# or returned item is never buried under older ones. `status_entered_at` is
+# when the case entered its current status (from the audit trail), i.e. when
+# it reached the current user's stage, not its creation or last edit. Every
+# action list on a role home (audit, department head, employee, council)
+# uses it; the order is applied in SQL, before ITEM_LIMIT.
 BY_ARRIVAL = (F("status_entered_at").desc(), "-id")
 BY_DEADLINE = (F("binding_deadline").asc(nulls_last=True), "-priority_score", "id")
 
@@ -184,13 +189,16 @@ def department_head_dashboard(request, issued, today):
         issued,
         action_center={
             "responses_needed": _block(
-                issued.filter(status__in=(S.PENDING_RESPONSE, S.RETURNED_FOR_REVISION)), request, order=BY_DEADLINE
+                issued.filter(status__in=(S.PENDING_RESPONSE, S.RETURNED_FOR_REVISION)), request, order=BY_ARRIVAL
             ),
             "plans_needed": _block(
                 issued.filter(status__in=(S.APPROVED_FOR_IMPLEMENTATION, S.ACTION_PLAN_REQUIRED, S.REVISION_REQUIRED)),
                 request,
+                order=BY_ARRIVAL,
             ),
-            "implementations_to_review": _block(issued.filter(status=S.PENDING_HEAD_REVIEW), request),
+            "implementations_to_review": _block(
+                issued.filter(status=S.PENDING_HEAD_REVIEW), request, order=BY_ARRIVAL
+            ),
             "overdue": _block(issued.filter(overdue_q(today)), request, order=BY_DEADLINE),
         },
         due_soon=_block(due_soon, request, order=BY_DEADLINE),
@@ -238,9 +246,9 @@ def employee_dashboard(request, issued, today):
     action_center = {
         # Returned by audit (partial / insufficient) or reopened by the Council.
         "returned_for_more_evidence": _block(
-            mine.filter(status__in=(S.RETURNED_INSUFFICIENT, S.PARTIAL, S.REOPENED)), request, order=BY_DEADLINE
+            mine.filter(status__in=(S.RETURNED_INSUFFICIENT, S.PARTIAL, S.REOPENED)), request, order=BY_ARRIVAL
         ),
-        "overdue": _block(mine.filter(overdue_q(today)), request, order=BY_DEADLINE),
+        "overdue": _block(mine.filter(overdue_q(today)), request, order=BY_ARRIVAL),
         "upcoming_deadlines": _block(
             mine.filter(
                 status__in=DEPARTMENT_DEADLINE_STATUSES,
@@ -248,12 +256,12 @@ def employee_dashboard(request, issued, today):
                 binding_deadline__lte=today + timedelta(days=UPCOMING_DAYS),
             ),
             request,
-            order=BY_DEADLINE,
+            order=BY_ARRIVAL,
         ),
         "waiting_head_review": _block(mine.filter(status=S.PENDING_HEAD_REVIEW), request),
     }
     active_tasks = _block(
-        mine.filter(status__in=IN_EXECUTION_STATUSES + (S.ACTION_PLAN_APPROVED,)), request, order=BY_DEADLINE
+        mine.filter(status__in=IN_EXECUTION_STATUSES + (S.ACTION_PLAN_APPROVED,)), request, order=BY_ARRIVAL
     )
     waiting_on_others = _block(mine.filter(status__in=UNDER_REVIEW_STATUSES), request)
     return _envelope(
@@ -301,12 +309,27 @@ def _recent_council_decisions(user, limit=ITEM_LIMIT):
     return decisions
 
 
+def reports_awaiting_council(municipality):
+    """Reports waiting for ratification, the most recently submitted first.
+
+    The order is the time audit submitted the report to the council (its
+    trail entry), not the report's creation or last-edit time; a report
+    without that entry falls back to `updated_at`.
+    """
+    submitted = AuditTrail.objects.filter(
+        report=OuterRef("pk"), action="report_submitted_to_council"
+    ).order_by("-created_at", "-id")
+    return (
+        AuditReport.objects.filter(municipality=municipality, status=AuditReport.Status.PENDING_COUNCIL)
+        .annotate(council_arrival=Coalesce(Subquery(submitted.values("created_at")[:1]), F("updated_at")))
+        .order_by(F("council_arrival").desc(), "-id")
+    )
+
+
 def council_dashboard(request, issued, today):
     user = request.user
-    pending_reports = (
-        AuditReport.objects.filter(municipality=user.municipality, status=AuditReport.Status.PENDING_COUNCIL)
-        .annotate(recommendations_total=Count("recommendations"))
-        .order_by("updated_at", "id")
+    pending_reports = reports_awaiting_council(user.municipality).annotate(
+        recommendations_total=Count("recommendations")
     )
     return _envelope(
         "council",
@@ -314,7 +337,9 @@ def council_dashboard(request, issued, today):
         issued,
         action_center={
             "reports_pending_ratification": _reports_block(pending_reports),
-            "closures_pending": _block(issued.filter(status=S.PENDING_CLOSURE_COUNCIL), request),
+            "closures_pending": _block(
+                issued.filter(status=S.PENDING_CLOSURE_COUNCIL), request, order=BY_ARRIVAL
+            ),
         },
         reopened=_block(issued.filter(status=S.REOPENED), request, order=BY_DEADLINE),
         recent_decisions=_recent_council_decisions(user),
