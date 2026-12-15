@@ -26,6 +26,7 @@ from django.db.models import Count
 from django.utils import timezone
 
 from apps.accounts.models import User
+from apps.audits.finding import case_title
 from apps.audits.models import AuditReport, Recommendation
 from apps.core.arabic import date_ar
 from apps.core.refs import record_code
@@ -340,6 +341,49 @@ def _one_case(user, number, message, lang):
     return {"text": "\n".join(parts), "intent": "case", "references": [ref]}
 
 
+# Words of a question that say what is asked, not which case: never used to
+# recognise a case by its title (normalised like `_words`).
+_TITLE_STOP = {
+    "توصيه", "توصيات", "دائره", "موظف", "مسوول", "مسؤول", "متاخره", "متاخر", "حاله", "موعد", "مرحله",
+    "تقرير", "تقارير", "رقابه", "مجلس", "اغلاق", "ايام", "يوما", "recommendation", "status", "deadline",
+    "overdue", "responsible", "employee", "department", "report", "council",
+}
+_PREFIXES = ("وال", "بال", "فال", "كال", "لل", "ال", "و", "ب", "ل", "ف")
+
+
+def _words(text):
+    """Distinctive words: Arabic prefixes stripped and letters normalised, so
+    "الزيارة الميدانية" meets "بزيارة ميدانية"."""
+    found = set()
+    for token in re.findall(rf"[{_LETTER}]+", (text or "").lower()):
+        for prefix in _PREFIXES:
+            if token.startswith(prefix) and len(token) - len(prefix) >= 3:
+                token = token[len(prefix):]
+                break
+        token = token.translate(str.maketrans("أإآةى", "اااهي"))
+        if len(token) >= 4 and token not in _TITLE_STOP:
+            found.add(token)
+    return found
+
+
+def _case_named_by_title(user, message):
+    """The one visible case whose title the question names (two or more
+    distinctive title words, and clearly more than any other case)."""
+    asked = _words(message)
+    if len(asked) < 2:
+        return None
+    scored = sorted(
+        (
+            (len(asked & _words(case_title(text, 120))), pk)
+            for pk, text in F.cases(user).order_by().values_list("id", "text")
+        ),
+        reverse=True,
+    )
+    if not scored or scored[0][0] < 2 or (len(scored) > 1 and scored[1][0] == scored[0][0]):
+        return None
+    return scored[0][1]
+
+
 def _one_report(user, number, message, lang):
     report = F.reports(user).filter(pk=number).first()
     ref = record_code(number, "RPT")
@@ -649,6 +693,14 @@ def answer(user, message, lang):
             parts.append(result["text"])
             refs += result["references"]
         return {"text": "\n\n".join(parts), "intent": "records", "references": refs}
+
+    # A case named by its title ("توصية الزيارة الميدانية") is answered like one
+    # named by its number, when the question asks something about one case.
+    number = _case_named_by_title(user, message)
+    if number is not None:
+        result = _one_case(user, number, message, lang)
+        if result is not None:
+            return {**result, "intent": "case_by_title"}
 
     matched = [intent for intent, pattern in _INTENTS if _has(pattern, message)]
     # A closure decision or a reopen is not "closed"; ratification is not closure.
