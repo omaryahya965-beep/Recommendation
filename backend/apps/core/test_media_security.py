@@ -101,6 +101,10 @@ class CloudinaryPrivateDeliveryTests(TestCase):
         import cloudinary
 
         cloudinary.config(cloud_name="demo", api_key="123", api_secret="abc", secure=True)
+        # Offline: the delivery-type lookup (D22) never reaches Cloudinary here.
+        lookup = mock.patch("apps.core.cloudinary_storage.stored_delivery_type", return_value="private")
+        lookup.start()
+        self.addCleanup(lookup.stop)
 
     def test_storage_url_is_a_signed_expiring_download(self):
         from apps.core.cloudinary_storage import CloudinaryMediaStorage
@@ -190,6 +194,10 @@ class SignedLinkTests(TestCase):
         import cloudinary
 
         cloudinary.config(cloud_name="demo", api_key="123", api_secret="abc", secure=True)
+        # Offline: the delivery-type lookup (D22) never reaches Cloudinary here.
+        lookup = mock.patch("apps.core.cloudinary_storage.stored_delivery_type", return_value="private")
+        lookup.start()
+        self.addCleanup(lookup.stop)
 
     def field_file(self):
         from apps.core.cloudinary_storage import CloudinaryMediaStorage

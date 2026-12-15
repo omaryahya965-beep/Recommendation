@@ -5,7 +5,7 @@
  * arranges what the server said for people to read.
  */
 import { STAGE_IDS, STATUS_STAGE } from "../contract";
-import { latestVerification, planProgress } from "../case";
+import { caseCompletion, latestVerification } from "../case";
 import type {
   CaseActionId,
   RecommendationDetail,
@@ -113,7 +113,7 @@ export function keyDates(rec: RecommendationDetail): KeyDates {
   };
 }
 
-export type PersonPart = "responsible" | "respondent" | "ratifier" | "verifier" | "closer";
+export type PersonPart = "responsible" | "respondent" | "ratifier" | "verifier" | "closer" | "reopener";
 
 export interface CasePerson {
   key: string;
@@ -136,7 +136,13 @@ export function casePeople(rec: RecommendationDetail): CasePerson[] {
   add("respondent", rec.response?.submitted_by_detail);
   add("ratifier", approval("council_ratification")?.approved_by_detail);
   add("verifier", latestVerification(rec)?.reviewed_by_detail);
-  add("closer", approval("closure_council")?.approved_by_detail);
+  // D26: the latest council closure decision, as what it did. On an open case
+  // it was a reopen, never an approved closure.
+  const council = [...(rec.approvals ?? [])].reverse().find((item) => item.approval_type === "closure_council");
+  if (council) {
+    const closed = rec.status === "closed" && (council.outcome ?? "closed") === "closed";
+    add(closed ? "closer" : "reopener", council.approved_by_detail);
+  }
   return people;
 }
 
@@ -191,6 +197,7 @@ export function defaultOpenSection(rec: RecommendationDetail): SectionId {
       review_implementation: "evidence",
       verify: "evidence",
       submit_for_closure: "verification",
+      return_to_verification: "verification",
       // The closure panel already shows the latest decision.
       council_closure: "evidence",
     };
@@ -239,10 +246,10 @@ export function sectionFacts(rec: RecommendationDetail): SectionFacts {
     responseReview: rec.response?.review_status ?? null,
     stepsDone: steps.filter((step) => step.is_done).length,
     stepsTotal: steps.length,
-    progress: planProgress(rec.action_plan),
+    progress: caseCompletion(rec),
     files: rec.evidence_files?.length ?? 0,
     latestVerification: latestVerification(rec)?.decision ?? null,
-    decisions: rec.approvals?.length ?? 0,
+    decisions: rec.decisions?.length ?? rec.approvals?.length ?? 0,
     events: rec.trail?.length ?? 0,
   };
 }

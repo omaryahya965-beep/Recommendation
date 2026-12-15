@@ -6,7 +6,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button, ErrorBanner, Field as FormField, SuccessBanner, TextInput } from "@/components/ui/Base";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Section } from "@/components/ui/Section";
-import { api, errorMessage, loadAuth, saveAuth } from "@/lib/api";
+import { api, ApiError, errorMessage, loadAuth, saveAuth } from "@/lib/api";
+import { fieldErrors, type ApiErrorBody } from "@/lib/errors";
+import { mismatch } from "@/lib/validation";
 import { cn } from "@/lib/cn";
 import { ROLE_LABELS, T, useI18n } from "@/lib/i18n";
 import type { Role, User } from "@/lib/types";
@@ -32,6 +34,11 @@ function ProfileRow({ label, value }: { label: string; value?: string | null }) 
 function persistUser(user: User) {
   const auth = loadAuth();
   if (auth) saveAuth({ ...auth, user });
+}
+
+
+function omit(fields: Record<string, string>, key: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(fields).filter(([name]) => name !== key));
 }
 
 export function ProfilePage({ role }: { role: Role }) {
@@ -60,6 +67,9 @@ export function ProfilePage({ role }: { role: Role }) {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  // D16: server errors shown at their field, not above the page.
+  const [serverFields, setServerFields] = useState<Record<string, string>>({});
+  const confirmError = mismatch(newPassword, confirmPassword);
   const [success, setSuccess] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -98,12 +108,18 @@ export function ProfilePage({ role }: { role: Role }) {
       setNewPassword("");
       setConfirmPassword("");
       setPasswordError(null);
+      setServerFields({});
       setFormError(null);
       setSuccess(T.profile.passwordChanged);
     },
     onError: (err) => {
       setSuccess(null);
-      setFormError(errorMessage(err));
+      const fields = err instanceof ApiError ? fieldErrors(err.body as ApiErrorBody) : {};
+      const { current_password, old_password, new_password, new_password_confirm, ...rest } = fields;
+      const placed = { current: current_password ?? old_password, next: new_password, confirm: new_password_confirm };
+      setServerFields(Object.fromEntries(Object.entries(placed).filter(([, value]) => value)) as Record<string, string>);
+      const others = Object.values(rest);
+      setFormError(Object.keys(fields).length ? (others.length ? others.join(" — ") : null) : errorMessage(err));
     },
   });
 
@@ -136,7 +152,7 @@ export function ProfilePage({ role }: { role: Role }) {
       return;
     }
     if (newPassword !== confirmPassword) {
-      setPasswordError(T.profile.passwordMismatch);
+      // Shown under the confirmation field (confirmError), not as a page error.
       return;
     }
     setPasswordError(null);
@@ -238,30 +254,43 @@ export function ProfilePage({ role }: { role: Role }) {
               {changingPassword ? (
                 <form onSubmit={savePassword} className="space-y-4" noValidate>
                   <p className="text-[13px] text-ink-soft">{T.profile.passwordHint}</p>
-                  <FormField label={T.profile.currentPassword}>
+                  <FormField label={T.profile.currentPassword} error={serverFields.current}>
                     <TextInput
                       type="password"
                       value={currentPassword}
-                      onChange={(event) => setCurrentPassword(event.target.value)}
+                      aria-invalid={serverFields.current ? true : undefined}
+                      onChange={(event) => {
+                        setCurrentPassword(event.target.value);
+                        setServerFields((prev) => omit(prev, "current"));
+                      }}
                       autoComplete="current-password"
                       required
                     />
                   </FormField>
-                  <FormField label={T.profile.newPassword} error={passwordError ?? undefined}>
+                  <FormField label={T.profile.newPassword} error={passwordError ?? serverFields.next}>
                     <TextInput
                       type="password"
                       value={newPassword}
-                      onChange={(event) => setNewPassword(event.target.value)}
+                      aria-invalid={passwordError || serverFields.next ? true : undefined}
+                      onChange={(event) => {
+                        setNewPassword(event.target.value);
+                        setPasswordError(null);
+                        setServerFields((prev) => omit(prev, "next"));
+                      }}
                       autoComplete="new-password"
                       required
                       minLength={MIN_PASSWORD_LENGTH}
                     />
                   </FormField>
-                  <FormField label={T.profile.confirmPassword}>
+                  <FormField label={T.profile.confirmPassword} error={confirmError ?? serverFields.confirm}>
                     <TextInput
                       type="password"
                       value={confirmPassword}
-                      onChange={(event) => setConfirmPassword(event.target.value)}
+                      aria-invalid={confirmError || serverFields.confirm ? true : undefined}
+                      onChange={(event) => {
+                        setConfirmPassword(event.target.value);
+                        setServerFields((prev) => omit(prev, "confirm"));
+                      }}
                       autoComplete="new-password"
                       required
                       minLength={MIN_PASSWORD_LENGTH}

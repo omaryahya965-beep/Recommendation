@@ -9,9 +9,10 @@ export type ChecklistAnswer = "yes" | "no" | "na";
 export type ChecklistState = Record<string, ChecklistAnswer>;
 
 /**
- * The backend has no checklist model — verification is a single verdict plus
- * free text. This is a thinking aid, not a new record: the answers are composed
- * into the existing `notes` field so nothing is stored outside the API contract.
+ * The six verification criteria (D19). The answers are sent with the decision
+ * as `criteria` and the server enforces them (backend apps/workflow/criteria.py):
+ * Sufficient needs all six answered, a council referral needs all six "yes".
+ * They are also written into the notes so the saved text reads on its own.
  */
 export function checklistItems() {
   return [
@@ -26,6 +27,14 @@ export function checklistItems() {
 
 export const emptyChecklist = (): ChecklistState =>
   Object.fromEntries(checklistItems().map((item) => [item.id, "na" as ChecklistAnswer]));
+
+/** Criteria still "not assessed": Sufficient is refused while any remain. */
+export const unansweredCriteria = (state: ChecklistState): string[] =>
+  checklistItems().filter((item) => state[item.id] !== "yes" && state[item.id] !== "no").map((item) => item.id);
+
+/** Criteria not answered "yes": a council referral is refused while any remain. */
+export const criteriaNotYes = (state: ChecklistState): string[] =>
+  checklistItems().filter((item) => state[item.id] !== "yes").map((item) => item.id);
 
 function answerLabel(answer: ChecklistAnswer): string {
   if (answer === "yes") return T.checklist.yes;

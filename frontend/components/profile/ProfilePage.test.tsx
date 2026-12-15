@@ -112,7 +112,9 @@ describe("ProfilePage", () => {
     await user.type(screen.getByLabelText(T.profile.currentPassword), "Demo@12345");
     await user.type(screen.getByLabelText(T.profile.newPassword), "NewPass@456");
     await user.type(screen.getByLabelText(T.profile.confirmPassword), "OtherPass@456");
+    // QA round 3, D16: shown at the confirmation field while typing, before any submit.
+    expect(screen.getByText(T.validation.mismatch)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: T.profile.changePassword }));
-    expect(screen.getByText(T.profile.passwordMismatch)).toBeInTheDocument();
+    expect(screen.getByText(T.validation.mismatch)).toBeInTheDocument();
   });
 });

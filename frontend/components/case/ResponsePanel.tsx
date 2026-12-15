@@ -26,6 +26,7 @@ import { prepareFileSubmission } from "@/lib/upload";
 import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import { NOTE_MAX } from "@/lib/limits";
 import { ProtectedFileLink } from "@/components/evidence/ProtectedFileLink";
+import { requiredText } from "@/lib/validation";
 
 const REVIEW_TONE = {
   pending: "info",
@@ -171,8 +172,13 @@ export function RespondForm({
   planSlot?: React.ReactNode;
 }) {
   useI18n();
-  const [decision, setDecision] = useState<"agree" | "disagree">("agree");
-  const [justification, setJustification] = useState("");
+  // D8: after a return, the head edits their previous response instead of
+  // starting again. The server keeps the stored attachment unless a new one
+  // is chosen.
+  const previous = rec.status === "returned_for_revision" ? rec.response : null;
+  const [decision, setDecision] = useState<"agree" | "disagree">(previous?.decision ?? "agree");
+  const [justification, setJustification] = useState(previous?.justification ?? "");
+  const keptAttachment = Boolean(previous?.attachment);
   const [attachment, setAttachment] = useState<File | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -180,16 +186,17 @@ export function RespondForm({
   const needsAttachment = decision === "disagree";
   const plan = decision === "agree" && planDraft ? toPlanPayload(planDraft) : null;
   const planReady = Boolean(plan);
-  useUnsavedChanges(Boolean(justification.trim() || attachment));
+  useUnsavedChanges(Boolean(attachment) || justification.trim() !== (previous?.justification ?? "").trim());
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (needsAttachment && !attachment) {
+    if (needsAttachment && !attachment && !keptAttachment) {
       setLocalError(T.response.attachmentRequired);
       return;
     }
-    if (needsAttachment && !justification.trim()) {
-      setLocalError(T.common.required);
+    const missingJustification = needsAttachment ? requiredText(justification, T.response.notes) : null;
+    if (missingJustification) {
+      setLocalError(missingJustification);
       return;
     }
     if (requirePlan && decision === "agree" && !plan) {
@@ -262,11 +269,19 @@ export function RespondForm({
           />
         </fieldset>
 
-        <Field label={T.response.notes}>
+        {previous ? (
+          <p className="rounded-lg bg-subtle/60 px-3 py-2 text-[12.5px] font-medium text-ink-soft" data-testid="response-prefilled">
+            {T.response.prefilled}
+          </p>
+        ) : null}
+        <Field label={`${T.response.notes}${needsAttachment ? " *" : ""}`}>
           <TextArea maxLength={NOTE_MAX}
             rows={6}
             value={justification}
-            onChange={(event) => setJustification(event.target.value)}
+            onChange={(event) => {
+              setJustification(event.target.value);
+              setLocalError(null);
+            }}
             placeholder={T.response.justificationHint}
             required={needsAttachment}
           />
@@ -280,8 +295,14 @@ export function RespondForm({
             setLocalError(null);
             action.clearError();
           }}
-          required={needsAttachment}
-          hint={needsAttachment ? T.response.attachmentRequired : T.evidenceRegister.allowedTypes}
+          required={needsAttachment && !keptAttachment}
+          hint={
+            keptAttachment && previous?.attachment_name
+              ? T.response.attachmentKept.replace("{name}", previous.attachment_name)
+              : needsAttachment
+                ? T.response.attachmentRequired
+                : T.evidenceRegister.allowedTypes
+          }
           className="max-w-md"
         />
 

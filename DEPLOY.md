@@ -256,3 +256,139 @@ Rollback: redeploy the previous backend and frontend builds. The two
 migrations can stay (they add tables, a column and an index that V1 does not
 use) or be reversed with `migrate notifications 0001`.
 
+
+---
+
+## Releasing QA round 3 (`fixes/qa-round-3`)
+
+Every operational step of this release is here (FIXES.md and FIX-PROGRESS.md
+are working notes and are not in the repository). The short checklist is at
+the end: [Deploy checklist](#deploy-checklist-qa-round-3).
+
+### Files on Cloudinary (delivery types, `secure_media`)
+
+Files uploaded before the S6 change are stored with Cloudinary's public
+`upload` type: their plain CDN URL (`res.cloudinary.com/...`) serves them to
+anyone who has it. Newer files are `private`. The app always hands out a
+signed link that expires (`CLOUDINARY_SIGNED_URL_SECONDS`, 300 s), for the
+type the file really has.
+
+The type of each file is stored in the database (`core_mediaasset`, migration
+`core.0003`): recorded at upload, by `secure_media`, and the first time a
+legacy file (no row yet) is opened. Opening a file therefore calls the
+rate-limited Cloudinary Admin API at most once per legacy file, never on
+every open. If Cloudinary cannot be asked (rate limit, network) the user sees
+"The file storage is temporarily unavailable, try again" (HTTP 503,
+`file_temporarily_unavailable`), never a broken download. Deleting a file
+destroys it with its real type; a delete that finds nothing is logged
+(`cloudinary_delete_not_found`), and a delete that could not reach
+Cloudinary is logged with the file name (`evidence_storage_delete_failed`).
+
+Run these in order, from a shell with the production backend variables and
+the **direct** database URL (the command reads the database and calls
+Cloudinary; it never deletes anything):
+
+1. Deploy (migrations applied, see the checklist).
+2. Open one **old** evidence file in the app (for example an attachment
+   uploaded before S6). It must open.
+3. `python manage.py secure_media --dry-run` — one line per referenced file:
+   `exists  public (upload)`, `exists  private` or `MISSING`, then a summary
+   (`N to change, N already private, N missing`). It changes nothing.
+4. Read the `MISSING` list: those files are referenced by the database but
+   not in Cloudinary; the app shows them as "file unavailable". Re-upload them
+   from the original source if they matter.
+5. `python manage.py secure_media --apply` — converts every public file to
+   private and writes each one to the manifest (`core_mediaconversion`). It
+   prints `changed= already= missing= failed=`. A `failed` count (rate limit,
+   network) is safe: run `--apply` again later; it is idempotent.
+6. `python manage.py secure_media --dry-run` again: every file is `exists
+   private` (or `MISSING`), `0 to change`.
+7. Open the same old file and one new file in the app: both open. The old
+   file's `res.cloudinary.com/.../upload/...` URL no longer serves it.
+
+Rollback: `python manage.py secure_media --revert` (dry run, lists the
+manifest), then `--revert --apply`. It restores ONLY the files in the
+manifest to public; a file that was private from the start stays private.
+Running it twice changes nothing. To make new uploads public as well, set
+`CLOUDINARY_DELIVERY_TYPE=upload` and redeploy.
+
+### Cache backend (Vercel serverless)
+
+Production must use the shared database cache (the default in
+`config/settings/base.py`: `DatabaseCache`, table `core_cache`, created by
+`core.0002`). Do **not** set `CACHE_BACKEND=locmem` on Vercel: every
+serverless instance would then keep its own cache, and the login/AI throttles
+would stop being real limits. Correctness never depends on the cache: the
+file delivery type lives in the database, and the cache only remembers a
+missing file for 60 seconds.
+
+### Deploy the backend and the frontend together
+
+The verification form now sends the six criteria, and the server requires
+them for a Sufficient decision. Deploy the backend and the frontend in the
+same window, then ask Internal Audit to reload any open case page. A page
+loaded before the release gets a translated "This page is out of date"
+message with a Reload button (`client_out_of_date`); nothing is recorded.
+
+### Security headers, CSP reports, admin path
+
+- **CSP reports.** Pages send a Report-Only Content-Security-Policy whose
+  violations are posted to the backend (`/api/csp-report/`, no login,
+  throttled by `THROTTLE_CSP_REPORT`, default `60/min`). Read them in the
+  backend project's logs: search `csp_violation`. Details, the full policy and
+  the steps to enforce it: [docs/security-csp.md](docs/security-csp.md).
+- **`NEXT_PUBLIC_API_URL` is required at build time on Vercel.** A frontend
+  build without it (or with a value that is not a URL) now fails with a clear
+  message instead of shipping a policy without the API origin.
+- **No iframes.** `frame-ancestors 'none'` and `X-Frame-Options: DENY` are
+  enforced: the app can no longer be embedded in another site (a municipal
+  portal or intranet page). Link to it instead.
+- **`DJANGO_ADMIN_PATH`** (backend, optional). The Django admin's URL prefix.
+  Unset: `admin/`, exactly as before. To move it off the well-known path set
+  e.g. `DJANGO_ADMIN_PATH=staff-7f3k/` and redeploy; the admin is then only at
+  `/staff-7f3k/`. Do not put it under `api/` (API responses get a strict CSP
+  that the admin pages cannot run under). The admin login is still the
+  protection; the path only reduces noise from scanners.
+
+### Follow-up reports: reconstructed rows (behaviour change, no action)
+
+A follow-up report for a past period is computed from the audit trail. Some
+legacy records have incomplete history; for them the report falls back to:
+the report's issue entry, then the record's creation date (issue date); the
+next change's previous status, then the current status (status at that date);
+and the plan row's date when no plan submission was recorded after the period
+(plan date). Such rows are now marked **Reconstructed** in the report (with the
+reasons on hover) and counted in a footnote. Regenerating a past period can
+therefore differ from a copy exported before this release, for those rows
+only. Tell report readers (user notes: [docs/release-notes-qa3.md](docs/release-notes-qa3.md)).
+
+### Deploy checklist (QA round 3)
+
+No new required environment variable. Optional: `DJANGO_ADMIN_PATH`,
+`THROTTLE_CSP_REPORT`. Additive migration: `core.0003` (two new tables).
+
+1. **Backup**: create a Neon branch (or snapshot) of production.
+2. **Check the frontend project** has `NEXT_PUBLIC_API_URL` (the backend
+   origin): the build now fails without it.
+3. **Migrate** with the **direct** URL: `python manage.py migrate`
+   (applies `core.0003_media_delivery_registry`).
+4. **Deploy the backend and the frontend together** (same window).
+5. **Tell Internal Audit to reload** any open case page (a stale page shows
+   "This page is out of date" with a Reload button; nothing is recorded).
+6. **Files**: run the `secure_media` order above (open one old file → dry run
+   → read MISSING → `--apply` → dry run → open old and new files).
+7. **Verify as each role**: sign in; open a case; Internal Audit records a
+   verification (Sufficient is available only with six Yes) and, on a case in
+   closure review, sees "Return to evidence verification"; the reports
+   register shows a table on a 1280 px wide window; a follow-up report shows
+   "Reconstructed" rows only where history is incomplete.
+8. **CSP reports**: the next day, search the backend logs for
+   `csp_violation`; expect `script-src-elem blocked=inline` only
+   ([docs/security-csp.md](docs/security-csp.md)).
+9. **Confirm** `CACHE_BACKEND` is not `locmem` and the demo-login variables are
+   not set on the production frontend.
+
+Rollback: redeploy the previous backend and frontend builds. `core.0003` can
+stay (unused tables) or be reversed with `python manage.py migrate core 0002`.
+If `secure_media --apply` ran, `secure_media --revert --apply` restores exactly
+the files it changed.

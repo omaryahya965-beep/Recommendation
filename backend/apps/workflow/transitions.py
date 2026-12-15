@@ -95,6 +95,8 @@ ALLOWED_TRANSITIONS = {
     },
     S.CLOSURE_REVIEW: {
         S.PENDING_CLOSURE_COUNCIL: (R.AUDIT,),
+        # G1 safety valve: audit can always reopen its own verification.
+        S.SUBMITTED_FOR_VERIFICATION: (R.AUDIT,),
     },
     S.PENDING_CLOSURE_COUNCIL: {
         S.CLOSED: (R.COUNCIL,),

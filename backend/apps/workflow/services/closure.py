@@ -12,6 +12,7 @@ from apps.notifications.models import Notification
 
 from .. import guards
 from ..models import ApprovalRecord, VerificationDecision
+from ..criteria import CRITERIA, check_sufficient
 from ..transitions import transition
 from .common import locked_transition
 from .notify import (
@@ -30,7 +31,10 @@ S = Recommendation.Status
 
 @locked_transition
 def verify(recommendation, user, decision, notes="", rejected_items="", rejection_reason="",
-           required_action="", action_deadline=None, notify=True):
+           required_action="", action_deadline=None, notify=True, criteria=None, referral=False):
+    """`criteria`: the six answers (D19). The API always passes them (an
+    empty dict when the request had none); None is only used by internal
+    callers that predate the rule (seed commands)."""
     guards.require("verify", recommendation, user)
 
     D = VerificationDecision.Decision
@@ -58,8 +62,12 @@ def verify(recommendation, user, decision, notes="", rejected_items="", rejectio
                 code="deadline_in_past",
             )
 
+    elif criteria is not None:
+        check_sufficient(criteria, referral)
+
     plan = getattr(recommendation, "action_plan", None)
     assigned_to = plan.responsible_employee if plan else None
+    recorded = {"criteria": {key: criteria.get(key, "na") for key in CRITERIA}} if criteria is not None else {}
 
     verification = VerificationDecision.objects.create(
         recommendation=recommendation,
@@ -74,7 +82,7 @@ def verify(recommendation, user, decision, notes="", rejected_items="", rejectio
     )
 
     if decision == D.SUFFICIENT:
-        transition(recommendation, S.CLOSURE_REVIEW, user, "verified_sufficient", notes=notes)
+        transition(recommendation, S.CLOSURE_REVIEW, user, "verified_sufficient", notes=notes, **recorded)
         if notify:
             _notify(
                 list(_heads_of(recommendation)) + [_assignee(recommendation)],
@@ -83,9 +91,9 @@ def verify(recommendation, user, decision, notes="", rejected_items="", rejectio
                 msg("verification_sufficient", f"قبل التدقيق أدلة {_rec_ref(recommendation)}. التوصية في مراجعة الإغلاق.", ref=_rec_ref(recommendation)),
             )
     elif decision == D.PARTIAL:
-        transition(recommendation, S.PARTIAL, user, "verified_partial", notes=notes)
+        transition(recommendation, S.PARTIAL, user, "verified_partial", notes=notes, **recorded)
     else:
-        transition(recommendation, S.RETURNED_INSUFFICIENT, user, "verified_insufficient", notes=notes)
+        transition(recommendation, S.RETURNED_INSUFFICIENT, user, "verified_insufficient", notes=notes, **recorded)
 
     if decision != D.SUFFICIENT:
         _notify(
@@ -137,7 +145,24 @@ def submit_for_closure(recommendation, user, notes=""):
 
 
 @locked_transition
-def verify_and_submit_for_closure(recommendation, user, notes="", closure_notes=""):
+def return_to_verification(recommendation, user, notes=""):
+    """G1 safety valve: audit sends a case in closure review back to evidence
+    verification, with a reason, so closure review is never a dead end."""
+    guards.require("return_to_verification", recommendation, user)
+    if not (notes or "").strip():
+        raise WorkflowError(
+            "Returning a case to verification requires a reason.",
+            code="return_notes_required",
+        )
+    transition(
+        recommendation, S.SUBMITTED_FOR_VERIFICATION, user,
+        "returned_to_verification", notes=notes.strip(),
+    )
+    return recommendation
+
+
+@locked_transition
+def verify_and_submit_for_closure(recommendation, user, notes="", closure_notes="", criteria=None):
     """Audit's combined action (W4): evidence sufficient AND send to council.
 
     Nothing is skipped: the case moves submitted_for_verification ->
@@ -149,7 +174,7 @@ def verify_and_submit_for_closure(recommendation, user, notes="", closure_notes=
     """
     verification = verify(
         recommendation, user, decision=VerificationDecision.Decision.SUFFICIENT,
-        notes=notes, notify=False,
+        notes=notes, notify=False, criteria=criteria, referral=True,
     )
     submit_for_closure(recommendation, user, notes=closure_notes or notes)
     return verification

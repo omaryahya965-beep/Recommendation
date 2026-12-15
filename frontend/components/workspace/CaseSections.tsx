@@ -366,31 +366,30 @@ function SectionTile({
   );
 }
 
-/** Formal approvals recorded on the case (audit, Council, head, closure). */
+/** Every decision on the case, newest first: approvals, reopens and audit
+ *  returns (server `decisions`; D3, D26). */
 export function DecisionsList({ rec }: { rec: RecommendationDetail }) {
   useI18n();
-  const approvals = [...(rec.approvals ?? [])].reverse();
-  if (!approvals.length) {
-    return <EmptyState icon={<Stamp className="size-6" />} title={T.case.noApprovalsYet} className="border-dashed shadow-none" />;
+  const decisions = rec.decisions ?? [];
+  if (!decisions.length) {
+    return <EmptyState icon={<Stamp className="size-6" />} title={T.caseView.noDecisionsYet} className="border-dashed shadow-none" />;
   }
   return (
-    <ol className="space-y-3">
-      {approvals.map((approval) => (
-        <li key={approval.id} className="rounded-xl border border-line bg-subtle/30 p-4">
+    <ol className="space-y-3" data-testid="decisions-list">
+      {decisions.map((item) => (
+        <li key={item.id} className="rounded-xl border border-line bg-subtle/30 p-4" data-kind={item.kind} data-outcome={item.outcome}>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <p className="text-[14px] font-bold text-navy">
-              {APPROVAL_TYPE_LABELS[approval.approval_type] ?? approval.approval_type}
+              {T.caseView.decisionTitles[`${item.kind}_${item.outcome}`] ?? APPROVAL_TYPE_LABELS[item.kind] ?? T.caseView.decisionTitles.unknown}
             </p>
             <span className="font-mono text-[11.5px] text-muted" dir="ltr">
-              {formatDateTime(approval.created_at)}
+              {formatDateTime(item.at)}
             </span>
           </div>
-          <p className="mt-0.5 text-[12.5px] font-medium text-ink-soft">
-            {approval.approved_by_detail?.full_name_ar || approval.approved_by_detail?.username}
-          </p>
-          {approval.notes?.trim() ? (
-            <p className="mt-2.5 whitespace-pre-wrap rounded-lg border border-line/70 bg-surface p-3 text-[13.5px] leading-relaxed text-ink">
-              {approval.notes}
+          {item.by ? <p className="mt-0.5 text-[12.5px] font-medium text-ink-soft">{item.by}</p> : null}
+          {item.notes?.trim() ? (
+            <p className="mt-2.5 whitespace-pre-wrap rounded-lg border border-line/70 bg-surface p-3 text-[13.5px] leading-relaxed text-ink" dir="auto">
+              {item.notes}
             </p>
           ) : null}
         </li>

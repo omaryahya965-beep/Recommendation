@@ -13,10 +13,13 @@ import { CellText, LedgerCell, LedgerTable, RecordId } from "@/components/ui/Led
 import { StatusBadge } from "@/components/ui/StampBadge";
 import { fetchAllPages } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { daysUntil, formatDate, recordCode } from "@/lib/format";
+import { daysUntil, formatDate, formatTableDate } from "@/lib/format";
 import { REPORT_STATUS_LABELS, REPORT_TYPE_LABELS, T, useI18n } from "@/lib/i18n";
 import { MODERATE } from "@/lib/queryPolicy";
 import type { AuditReport } from "@/lib/types";
+import { matchesQuery } from "@/lib/searchQuery";
+import { dateColumnPx, pillColumnPx, recordColumnPx, useFontsReady } from "@/lib/tableMetrics";
+import { CARDS_BELOW_TABLE, TABLE_TOGGLE, TABLE_VIEW } from "@/lib/tableLayout";
 
 const STATUS_FILTERS: Array<ReportStatus | "all"> = [
   "all",
@@ -40,21 +43,15 @@ function nextAction(report: AuditReport) {
 }
 
 function matchesSearch(report: AuditReport, query: string) {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const id = String(report.id);
-  const code = recordCode(report.id, "RPT").toLowerCase();
-  const auditor = (report.created_by_detail?.full_name_ar || report.created_by_detail?.username || "").toLowerCase();
-  return (
-    report.title.toLowerCase().includes(q) ||
-    report.department_name.toLowerCase().includes(q) ||
-    auditor.includes(q) ||
-    REPORT_TYPE_LABELS[report.engagement_type].toLowerCase().includes(q) ||
-    REPORT_STATUS_LABELS[report.status].toLowerCase().includes(q) ||
-    id.includes(q) ||
-    code.includes(q) ||
-    code.replace("rpt-", "").includes(q.replace(/^rpt-?/i, ""))
-  );
+  // D20: one rule (lib/searchQuery.ts): RPT-n or a bare number is that report.
+  const auditor = report.created_by_detail?.full_name_ar || report.created_by_detail?.username || "";
+  return matchesQuery(query, { kind: "report", id: report.id }, [
+    report.title,
+    report.department_name,
+    auditor,
+    REPORT_TYPE_LABELS[report.engagement_type],
+    REPORT_STATUS_LABELS[report.status],
+  ]);
 }
 
 function deadlineOverdue(report: AuditReport) {
@@ -153,6 +150,7 @@ export function ReportsRegister() {
 }
 
 function ReportsRegisterInner() {
+  useFontsReady(); // G6: measure columns in the web font, not the fallback
   useI18n();
   const router = useRouter();
   const pathname = usePathname();
@@ -282,7 +280,8 @@ function ReportsRegisterInner() {
           <option value="title">{T.reports.sortTitle}</option>
         </Select>
 
-        <div className="hidden overflow-hidden rounded-lg border border-line shadow-sm md:flex">
+        {/* D32/G6: the table exists from 1280 px (lib/tableLayout.ts); no toggle where cards are forced. */}
+        <div className={cn("overflow-hidden rounded-lg border border-line shadow-sm", TABLE_TOGGLE)} data-testid="view-toggle">
           <button
             type="button"
             onClick={() => setView("list")}
@@ -374,13 +373,13 @@ function ReportsRegisterInner() {
         />
       ) : (
         <>
-          <div className={cn("space-y-3.5", view === "compact" && "xl:hidden")}>
+          <div className={cn("space-y-3.5", view === "compact" && CARDS_BELOW_TABLE)}>
             {visible.map((report) => (
               <ReportCard key={report.id} report={report} />
             ))}
           </div>
           {view === "compact" ? (
-            <div className="hidden xl:block">
+            <div className={TABLE_VIEW}>
               <LedgerTable
                 headers={[
                   T.reports.number,
@@ -389,10 +388,15 @@ function ReportsRegisterInner() {
                   T.common.status,
                   T.reports.recCount,
                   T.create.deadline,
-                  T.workflow.requiredAction,
                 ]}
-                widths={["7rem", undefined, "8rem", "11rem", "5.5rem", "9rem", "11rem"]}
-                minWidth="60rem"
+                widths={[
+                  recordColumnPx("RPT"),
+                  undefined,
+                  "7.5rem",
+                  pillColumnPx(Object.values(REPORT_STATUS_LABELS)),
+                  "5.5rem",
+                  Math.max(dateColumnPx(), 120),
+                ]}
               >
                 {visible.map((report) => {
                   const late = deadlineOverdue(report);
@@ -416,7 +420,12 @@ function ReportsRegisterInner() {
                         <StatusBadge
                           status={REPORT_STATUS_FAMILY[report.status]}
                           label={REPORT_STATUS_LABELS[report.status]}
-                          wrap
+                          fit
+                        />
+                        {/* G6: the required action is the status's second line (as in the register). */}
+                        <CellText
+                          text={`${T.workflow.requiredAction}: ${nextAction(report)}`}
+                          className="mt-1 text-[11.5px] font-medium text-ink-soft"
                         />
                       </LedgerCell>
                       <LedgerCell mono>
@@ -424,11 +433,8 @@ function ReportsRegisterInner() {
                       </LedgerCell>
                       <LedgerCell mono>
                         <span className={cn("whitespace-nowrap font-mono font-medium", late ? "font-bold text-danger-dark" : "text-muted")} dir="ltr">
-                          {formatDate(report.response_deadline)}
+                          {formatTableDate(report.response_deadline)}
                         </span>
-                      </LedgerCell>
-                      <LedgerCell>
-                        <CellText text={nextAction(report)} lines={2} className="text-[13px] font-medium text-ink-soft" />
                       </LedgerCell>
                     </tr>
                   );

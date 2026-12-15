@@ -78,8 +78,6 @@ export function AIJobStatus({ job, busy }: { job?: AIJob | null; busy?: boolean 
 }
 
 export function AIMeta({
-  provider,
-  model,
   createdAt,
 }: {
   provider?: string;
@@ -89,7 +87,8 @@ export function AIMeta({
   useI18n();
   return (
     <p className="mt-3 text-[11.5px] font-semibold text-ink-soft">
-      {T.ai.advisory} · {T.ai.model}: <span className="font-mono text-navy" dir="ltr">{model || provider || "—"}</span>
+      {/* D18: no provider or model name for users. */}
+      {T.ai.advisory}
       {createdAt ? (
         <>
           {" "}

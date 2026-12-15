@@ -29,21 +29,20 @@ def _items(qs, request, limit=8):
 
 def compute_insight_buckets(qs, request):
     today = timezone.localdate()
-    approaching = today + timedelta(days=14)
     stale_before = timezone.now() - timedelta(days=10)
 
-    overdue_qs = qs.filter(status__in=ACTIVE_EXECUTION, action_plan__target_date__lt=today)
+    from apps.workflow.overdue import approaching_queryset, overdue_queryset
+
+    # The dashboards' overdue definition (D28), not the plan date alone.
+    overdue_qs = overdue_queryset(qs.exclude(status=Recommendation.Status.DRAFT), today)
     high_risk_qs = qs.filter(status__in=OPEN, risk_level=Recommendation.RiskLevel.HIGH)
     recurring_qs = qs.filter(is_recurring=True)
     revisions_qs = qs.filter(action_plan__revision_count__gte=2)
     insufficient_qs = qs.filter(
         verifications__decision=VerificationDecision.Decision.INSUFFICIENT
     ).distinct()
-    approaching_qs = qs.filter(
-        status__in=ACTIVE_EXECUTION,
-        action_plan__target_date__gte=today,
-        action_plan__target_date__lte=approaching,
-    )
+    # G3: the binding deadline while the department owns the next step.
+    approaching_qs = approaching_queryset(qs, today)
     stale_ids = (
         qs.filter(status__in=OPEN)
         .annotate(last_trail=Max("trail_entries__created_at"))
@@ -87,7 +86,7 @@ def compute_insight_buckets(qs, request):
     )
 
     return {
-        "overdue": {"count": overdue_qs.count(), "items": _items(overdue_qs.order_by("action_plan__target_date"), request)},
+        "overdue": {"count": overdue_qs.count(), "items": _items(overdue_qs.order_by("binding_deadline"), request)},
         "high_risk": {"count": high_risk_qs.count(), "items": _items(high_risk_qs.order_by("-priority_score"), request)},
         "likely_delayed": {"count": delayed_qs.count(), "items": _items(delayed_qs, request)},
         "recurring": {"count": recurring_qs.count(), "items": _items(recurring_qs, request)},
@@ -95,7 +94,7 @@ def compute_insight_buckets(qs, request):
         "insufficient_evidence": {"count": insufficient_qs.count(), "items": _items(insufficient_qs, request)},
         "approaching_deadline": {
             "count": approaching_qs.count(),
-            "items": _items(approaching_qs.order_by("action_plan__target_date"), request),
+            "items": _items(approaching_qs.order_by("binding_deadline", "id"), request),
         },
         "no_recent_activity": {"count": stale_qs.count(), "items": _items(stale_qs, request)},
         "evidence_concerns": {"count": evidence_qs.count(), "items": _items(evidence_qs, request)},

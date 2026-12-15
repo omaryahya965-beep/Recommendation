@@ -14,10 +14,10 @@ from apps.ai.providers.llm import USER_SAFE_UNAVAILABLE
 from apps.ai.services.prompt_manager import render_prompt
 from apps.ai.services.common import language_of
 
-from .validation import correction_message, safe_answer, validate_answer
+from . import deterministic
+from . import facts as F
+from .validation import correction_message, localize, safe_answer, validate_answer
 from .tools import (
-    ADVISORY_AR,
-    ADVISORY_EN,
     HISTORY_MESSAGE_CAP,
     TOOL_RESULT_CHAR_CAP,
     TOOL_SCHEMAS,
@@ -66,16 +66,29 @@ def _page_context_note(context: dict | None) -> str:
     return " ".join(bits)
 
 
+# What a stored message's metadata may show the user (D18: never the provider).
+_PUBLIC_METADATA = ("validation", "intent", "deterministic")
+
+
 def _history_payload(convo) -> list[dict]:
+    def content(m):
+        if m.role != AIMessage.Role.ASSISTANT:
+            return m.content
+        return localize(m.content, (m.metadata or {}).get("language") or "ar")
+
     return [
         {
             "role": m.role,
-            "content": m.content,
+            "content": content(m),
             "created_at": m.created_at.isoformat(),
-            "metadata": m.metadata,
+            "metadata": {key: value for key, value in (m.metadata or {}).items() if key in _PUBLIC_METADATA},
         }
         for m in convo.messages.order_by("created_at")[:40]
     ]
+
+
+def _context_text(user, lang, agg=None) -> str:
+    return json.dumps(F.role_context(user, lang, agg=agg), ensure_ascii=False, default=str)
 
 
 
@@ -135,10 +148,38 @@ def run_assistant(user, message: str, language: str = "ar", conversation_id: int
 
     AIMessage.objects.create(conversation=convo, role=AIMessage.Role.USER, content=message[:4000])
 
+    # D17: counts, lists, statuses, who acts, overdue days, deadlines, closures,
+    # reopens and ratifications are answered by the server, never the model.
+    fixed = deterministic.answer(user, message, lang)
+    if fixed is not None:
+        AIMessage.objects.create(
+            conversation=convo,
+            role=AIMessage.Role.ASSISTANT,
+            content=fixed["text"][:8000],
+            metadata={"tools": [], "validation": "deterministic", "intent": fixed["intent"], "language": lang,
+                      "deterministic": True},
+        )
+        convo.save(update_fields=["updated_at"])
+        return {
+            "conversation_id": convo.id,
+            "answer": fixed["text"],
+            "tools": [],
+            "tool_results": {},
+            "intent": [fixed["intent"]],
+            "advisory": True,
+            "validation": "deterministic",
+            "messages": _history_payload(convo),
+        }
+
+    # G4: the figures are computed once per message and shared by the
+    # context and the validator.
+    agg = F.aggregates(user)
     system = render_prompt(
-        "assistant_v1.txt",
+        "assistant_v2.txt",
         language="Modern Standard Arabic" if ar else "English",
-        role=user.role,
+        role=F.role_label(user.role, lang),
+        glossary=F.glossary_text(lang),
+        context=_context_text(user, lang, agg),
         page_context=_page_context_note(context) or "None.",
     )
     prior = list(
@@ -159,14 +200,14 @@ def run_assistant(user, message: str, language: str = "ar", conversation_id: int
         # Round 2, 2.4: check the answer against the database. One retry with
         # the problems and the correct facts; if it still fails, answer only
         # from the records instead of showing an unverified text.
-        problems, facts = validate_answer(user, answer)
+        problems, facts = validate_answer(user, answer, question=message, agg=agg)
         validation = "passed"
         if problems:
             logger.warning("ai_assistant_answer_rejected problems=%s", [(p.kind, p.ref) for p in problems])
             messages.append({"role": "assistant", "content": answer})
             messages.append({"role": "user", "content": correction_message(problems, facts, lang)})
             retry = _converse(chat_llm, messages, user, used_tools, tool_results)
-            retry_problems, retry_facts = validate_answer(user, retry)
+            retry_problems, retry_facts = validate_answer(user, retry, question=message, agg=agg)
             if retry_problems:
                 logger.warning("ai_assistant_retry_rejected problems=%s", [(p.kind, p.ref) for p in retry_problems])
                 answer = safe_answer({**facts, **retry_facts}, lang)
@@ -180,9 +221,8 @@ def run_assistant(user, message: str, language: str = "ar", conversation_id: int
         logger.exception("ai_assistant_chat_failed")
         raise AIUnavailable(USER_SAFE_UNAVAILABLE)
 
-    advisory = ADVISORY_AR if ar else ADVISORY_EN
-    if advisory not in answer:
-        answer = f"{answer}\n\n{advisory}"
+    # D18: status labels instead of raw codes; the UI shows the disclaimer once.
+    answer = localize(answer, lang)
 
     AIMessage.objects.create(
         conversation=convo,
@@ -190,9 +230,11 @@ def run_assistant(user, message: str, language: str = "ar", conversation_id: int
         content=answer[:8000],
         metadata={
             "tools": used_tools,
+            # Kept for the server log only; never sent to the browser (D18).
             "provider": chat_llm.name,
             "model": chat_llm.model,
             "validation": validation,
+            "language": lang,
         },
     )
     convo.save(update_fields=["updated_at"])
@@ -201,8 +243,6 @@ def run_assistant(user, message: str, language: str = "ar", conversation_id: int
         "answer": answer,
         "tools": used_tools,
         "tool_results": tool_results,
-        "provider": chat_llm.name,
-        "model": chat_llm.model,
         "intent": used_tools or ["chat"],
         "advisory": True,
         "validation": validation,

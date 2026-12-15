@@ -24,7 +24,7 @@ import { Button, Callout, ErrorBanner, Field, TextArea } from "@/components/ui/B
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { RecordId } from "@/components/ui/Ledger";
 import { DashboardBodySkeleton, EmptyState } from "@/components/ui/EmptyState";
-import { useDashboard } from "@/lib/hooks";
+import { useDashboard, useWorkflowPolicy } from "@/lib/hooks";
 import { api, errorMessage } from "@/lib/api";
 import { invalidateRecommendationViews } from "@/lib/queryPolicy";
 import { caseHref, sectionForStatus } from "@/lib/caseLinks";
@@ -48,6 +48,7 @@ const RISK_DOT = { high: "bg-danger", medium: "bg-warning", low: "bg-success" } 
  */
 function PendingReportCard({ report, updatedAt }: { report: AuditReport; updatedAt: string | null }) {
   useI18n();
+  const { data: policy } = useWorkflowPolicy();
   const queryClient = useQueryClient();
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -163,7 +164,7 @@ function PendingReportCard({ report, updatedAt }: { report: AuditReport; updated
             </Button>
             <p className="text-[12.5px] text-ink-soft">{T.confirm.irreversible}</p>
           </div>
-          <Callout tone="neutral">{T.council.ratifyHint}</Callout>
+          <Callout tone="neutral">{policy?.require_plan_with_response ? T.council.ratifyHintWithPlans : T.council.ratifyHint}</Callout>
           <ConfirmDialog
             open={confirming}
             title={T.council.ratifyConfirmTitle}

@@ -4,6 +4,7 @@ import { T } from "../lib/i18n/ar";
 import { apiGet, findReport, tryFindReport } from "./support/api";
 import { signIn } from "./support/auth";
 import { uniqueSuffix } from "./support/env";
+import { answerAllCriteria } from "./support/qa";
 import { actionPanel, decide, expectStatus, isoDate, openCase } from "./support/workspace";
 
 /**
@@ -141,6 +142,9 @@ test("a recommendation travels from issue to council closure", async ({ page, re
   // --- Audit: "Sufficient + send to council" (W4) -------------------------
   await signIn(page, request, "audit");
   await openCase(page, "audit", recId);
+  // D19: Sufficient needs every criterion answered; the referral needs all "yes".
+  await expect(page.getByRole("button", { name: T.verify.submit, exact: true })).toBeDisabled();
+  await answerAllCriteria(page, T.checklist.yes);
   await expect(page.getByLabel(T.verify.sendToCouncil)).toBeChecked();
   await page.getByRole("button", { name: T.verify.submitAndSend }).click();
   const verifyDialog = page.getByRole("alertdialog");

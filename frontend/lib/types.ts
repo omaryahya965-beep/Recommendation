@@ -74,6 +74,7 @@ export type CaseActionId =
   | "review_implementation"
   | "verify"
   | "submit_for_closure"
+  | "return_to_verification"
   | "council_closure"
   | "confirm_recurrence";
 
@@ -119,6 +120,8 @@ export interface WorkflowBlock {
   combined_closure_available: boolean;
   /** The latest decision that sent the work back, while it applies (server-computed). */
   outstanding_request?: OutstandingRequest | null;
+  /** Completion of the case's work, 0-100 (D26; never 100 while a send-back is open). */
+  completion?: number;
 }
 
 export interface RecommendationListItem {
@@ -207,11 +210,25 @@ export interface ApprovalRecord {
     | "audit_approval"
     | "council_ratification"
     | "head_implementation_review"
+    | "head_implementation_return"
     | "closure_review"
     | "closure_council";
   approved_by_detail: User;
   notes: string;
+  /** What the decision did (D26): a council closure record on an open case is a reopen. */
+  outcome?: "approved" | "closed" | "reopened" | "returned";
   created_at: string;
+}
+
+/** One decision on the case (server `decision_log`, newest first; D3/D26). */
+export interface DecisionEntry {
+  id: string;
+  kind: ApprovalRecord["approval_type"] | "verification" | "response_review" | "plan_review";
+  outcome: string;
+  by: string | null;
+  by_role: string | null;
+  at: string;
+  notes: string;
 }
 
 export interface Evidence {
@@ -266,6 +283,8 @@ export interface RecommendationDetail extends RecommendationListItem {
   workflow: WorkflowBlock | null;
   /** Deadline reminders the engine sent on this case, newest first. */
   reminders?: CaseReminder[];
+  /** Every decision, returns included, newest first. */
+  decisions?: DecisionEntry[];
   updated_at: string;
 }
 
@@ -390,6 +409,8 @@ export interface FollowUpItem {
   closed_in_period?: boolean;
   resolution?: string;
   history_incomplete?: boolean;
+  /** Review G7: values rebuilt from a fallback ("no_history", "issue_date", "status", "plan_date"). */
+  reconstructed?: string[];
 }
 
 export interface FollowUpDepartmentRow {
@@ -430,6 +451,7 @@ export interface FollowUpSnapshot {
     response_overdue?: number;
     high_risk_open?: number;
     history_incomplete?: number;
+    reconstructed?: number;
   };
   by_status: Record<string, number>;
   by_stage?: Partial<Record<StageId, number>>;

@@ -18,12 +18,15 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import {
   composeChecklistNotes,
+  criteriaNotYes,
   emptyChecklist,
+  unansweredCriteria,
   VerificationChecklist,
   type ChecklistState,
 } from "@/components/verification/VerificationChecklist";
 import { cn } from "@/lib/cn";
 import { latestVerification, outstandingRequirements, planProgress, verificationsNewestFirst } from "@/lib/case";
+import { interpolate } from "@/lib/errors";
 import { parseFinding } from "@/lib/finding";
 import { formatDate, formatDateTime, localISODate } from "@/lib/format";
 import type { WorkflowAction } from "@/lib/hooks";
@@ -73,7 +76,12 @@ export function DecisionRecord({ decision }: { decision: VerificationDecision })
 
       {/* Structured rejection fields */}
       {decision.decision !== "sufficient" ? (
-        <dl className="mt-3 grid grid-cols-1 gap-3 border-t border-line pt-3 sm:grid-cols-3">
+        <dl className="mt-3 grid grid-cols-1 gap-3 border-t border-line pt-3 sm:grid-cols-2">
+          {decision.rejected_items?.trim() ? (
+            <DataField label={T.verify.rejectedItems}>
+              <span className="whitespace-pre-wrap" dir="auto">{decision.rejected_items}</span>
+            </DataField>
+          ) : null}
           {decision.rejection_reason?.trim() ? (
             <DataField label={T.verify.returnReason}>{decision.rejection_reason}</DataField>
           ) : null}
@@ -199,12 +207,24 @@ export function VerificationPanel({
 
   const outstanding = latestVerification(rec);
   const structuredRequired = decision !== "sufficient";
-  const combined = combinedAvailable && decision === "sufficient" && sendToCouncil;
+  // D19/G1: the server enforces the same rule: Sufficient (and so the
+  // referral) needs Yes on all six; any No or Not assessed means Partial or
+  // Insufficient.
+  const unanswered = unansweredCriteria(checklist);
+  const notYes = criteriaNotYes(checklist);
+  const sufficientAllowed = notYes.length === 0;
+  const sufficientBlocked = decision === "sufficient" && !sufficientAllowed;
+  const referralAllowed = sufficientAllowed;
+  const combined = combinedAvailable && decision === "sufficient" && sendToCouncil && referralAllowed;
   const composedNotes = composeChecklistNotes(checklist, notes);
 
   const ask = (event: React.FormEvent) => {
     event.preventDefault();
     if (!action) return;
+    if (sufficientBlocked) {
+      setLocalError(interpolate(T.checklist.sufficientNeedsYes, { criteria: notYes }));
+      return;
+    }
     if (
       structuredRequired &&
       (!rejectedItems.trim() || !rejectionReason.trim() || !requiredAction.trim() || !actionDeadline)
@@ -222,10 +242,11 @@ export function VerificationPanel({
     action.mutation.mutate({
       path: "verify/",
       body: combined
-        ? { decision, notes: composedNotes, send_to_council: true, closure_notes: closureNotes }
+        ? { decision, notes: composedNotes, criteria: checklist, send_to_council: true, closure_notes: closureNotes }
         : {
             decision,
             notes: composedNotes,
+            criteria: checklist,
             rejected_items: rejectedItems,
             rejection_reason: rejectionReason,
             required_action: requiredAction,
@@ -245,7 +266,12 @@ export function VerificationPanel({
       {/* Outstanding rejection callout */}
       {outstanding && outstanding.decision !== "sufficient" ? (
         <Callout tone="danger" title={T.verify.outstanding} icon={<ShieldAlert className="size-4" />}>
-          <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {outstanding.rejected_items?.trim() ? (
+              <DataField label={T.verify.rejectedItems}>
+                <span className="whitespace-pre-wrap" dir="auto">{outstanding.rejected_items}</span>
+              </DataField>
+            ) : null}
             {outstanding.rejection_reason?.trim() ? (
               <DataField label={T.verify.returnReason}>{outstanding.rejection_reason}</DataField>
             ) : null}
@@ -268,6 +294,13 @@ export function VerificationPanel({
       {canVerify && action ? (
         <form onSubmit={ask} className="space-y-5">
           <VerificationChecklist state={checklist} onChange={setChecklist} />
+          {sufficientBlocked ? (
+            <p className="text-[12.5px] font-semibold text-warning-dark" role="status" data-testid="criteria-unanswered">
+              {interpolate(unanswered.length === notYes.length ? T.checklist.unanswered : T.checklist.sufficientNeedsYes, {
+                criteria: notYes,
+              })}
+            </p>
+          ) : null}
 
           <Field label={T.verify.notes}>
             <TextArea maxLength={NOTE_MAX} rows={4} value={notes} onChange={(event) => setNotes(event.target.value)} />
@@ -283,7 +316,12 @@ export function VerificationPanel({
                 value={decision}
                 onChange={setDecision}
                 options={[
-                  { value: "sufficient", label: T.verify.sufficient, hint: T.verify.sufficientHint },
+                  {
+                    value: "sufficient",
+                    label: T.verify.sufficient,
+                    hint: sufficientAllowed ? T.verify.sufficientHint : T.checklist.sufficientOptionHint,
+                    disabled: !sufficientAllowed,
+                  },
                   { value: "partial", label: T.verify.partial, hint: T.verify.partialHint },
                   { value: "insufficient", label: T.verify.insufficient, hint: T.verify.insufficientHint },
                 ]}
@@ -339,16 +377,23 @@ export function VerificationPanel({
                   <input
                     type="checkbox"
                     name="send_to_council"
-                    checked={sendToCouncil}
+                    checked={sendToCouncil && referralAllowed}
+                    disabled={!referralAllowed}
+                    aria-describedby={referralAllowed ? undefined : "referral-needs-yes"}
                     onChange={(event) => setSendToCouncil(event.target.checked)}
                     className="mt-1 size-5 shrink-0 accent-primary"
                   />
                   <span>
                     <span className="block text-[14px] font-bold text-on-inverse">{T.verify.sendToCouncil}</span>
                     <span className="mt-0.5 block text-[12.5px] text-on-inverse/75">{T.verify.sendToCouncilHint}</span>
+                    {referralAllowed ? null : (
+                      <span id="referral-needs-yes" className="mt-1 block text-[12.5px] font-semibold text-warning-light">
+                        {interpolate(T.checklist.referralNeedsYes, { criteria: notYes })}
+                      </span>
+                    )}
                   </span>
                 </label>
-                {sendToCouncil ? (
+                {combined ? (
                   <Field label={T.verify.closureNotes} className="text-ink">
                     <TextArea maxLength={NOTE_MAX} rows={2} value={closureNotes} onChange={(event) => setClosureNotes(event.target.value)} />
                   </Field>
@@ -363,13 +408,13 @@ export function VerificationPanel({
             ) : null}
 
             <div className="mt-5">
-              <ErrorBanner message={localError ?? action.error} />
+              <ErrorBanner message={localError ?? action.error} reload={!localError && action.reloadRequired} />
             </div>
 
             <Button
               type="submit"
               className="mt-4 gap-2 bg-elevated font-bold text-navy hover:bg-subtle"
-              disabled={action.mutation.isPending}
+              disabled={action.mutation.isPending || sufficientBlocked}
             >
               <ShieldCheck className="size-4" />
               {combined ? T.verify.submitAndSend : T.verify.submit}

@@ -89,6 +89,7 @@ ACTIONS: dict[str, ActionRule] = {
             "verify", (S.SUBMITTED_FOR_VERIFICATION,), (R.AUDIT,), "not_submitted_for_verification"
         ),
         ActionRule("submit_for_closure", (S.CLOSURE_REVIEW,), (R.AUDIT,), "not_in_closure_review"),
+        ActionRule("return_to_verification", (S.CLOSURE_REVIEW,), (R.AUDIT,), "not_in_closure_review"),
         ActionRule(
             "council_closure",
             (S.PENDING_CLOSURE_COUNCIL,),
@@ -210,8 +211,15 @@ def _needs_response_safe(rec, user) -> list[Blocker]:
     return [] if _response_present(rec) is not None else [Blocker("no_response")]
 
 
+def _referral_blockers(rec, user) -> list[Blocker]:
+    from .criteria import referral_blockers
+
+    return referral_blockers(rec, user)
+
+
 PRECONDITIONS = {
     "mark_implemented": mark_implemented_blockers,
+    "submit_for_closure": _referral_blockers,
     "review_response": _needs_response_safe,
     "review_plan": _needs_plan,
 }
@@ -292,4 +300,5 @@ BLOCKER_TEXT = {
     "evidence_required": "At least one evidence file is required before submission.",
     "no_response": "No management response exists to review.",
     "no_plan": "No action plan exists to review.",
+    "closure_criteria_not_met": "A closure referral needs every verification criterion met.",
 }

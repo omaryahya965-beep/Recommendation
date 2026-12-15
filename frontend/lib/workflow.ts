@@ -14,6 +14,7 @@ import {
   statusesForStage,
 } from "./contract";
 import { currentCatalog, currentT } from "./i18n/messages";
+import { ROLE_LABELS } from "./i18n";
 
 /**
  * Presentation layer over the backend workflow.
@@ -165,6 +166,22 @@ export function isWaitingOn(status: RecommendationStatus, role: Role): boolean {
 type WithWorkflow = { workflow?: WorkflowBlock | null };
 
 /** The server's answer for one action: offered (maybe disabled) or null. */
+/**
+ * Who acts now, in words (D10): the server's `next_actor` (a named employee,
+ * else the role), the same source as `waiting_on`. Never the static per-status
+ * table, which cannot know that a case at the council gate waits on Internal
+ * Audit until the report itself is sent.
+ */
+export function responsibleText(
+  workflow: { next_actor?: { role?: string | null; user?: { name: string } | null } | null } | null | undefined,
+  fallback: string
+): string {
+  const actor = workflow?.next_actor;
+  if (actor?.user?.name) return actor.user.name;
+  if (actor?.role) return ROLE_LABELS[actor.role] ?? fallback;
+  return fallback;
+}
+
 export function caseAction(rec: WithWorkflow | null | undefined, id: CaseActionId): ActionAvailability | null {
   return rec?.workflow?.available_actions.find((item) => item.id === id) ?? null;
 }

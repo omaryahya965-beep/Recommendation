@@ -132,6 +132,7 @@ def portfolio_totals(operational, today=None):
 
     Shared by /api/analytics/ and the role dashboards so their KPIs agree.
     """
+    from apps.workflow.overdue import late_in_review_q
     from apps.workflow.presentation import annotate_workflow, overdue_q
 
     today = today or timezone.localdate()
@@ -166,8 +167,8 @@ def portfolio_totals(operational, today=None):
         ),
         late_in_review=Count(
             "id",
-            filter=Q(status__in=AUDIT_QUEUE_STATUSES + COUNCIL_QUEUE_STATUSES)
-            & Q(action_plan__target_date__lt=today),
+            # G3: the held deadline (audit-set after a return, else the plan).
+            filter=late_in_review_q(today),
         ),
         recurring_confirmed=Count("id", filter=Q(is_recurring=True, recurrence_confirmed=True)),
         recurring_flagged=Count("id", filter=Q(is_recurring=True, recurrence_confirmed=False)),

@@ -69,6 +69,11 @@ WORKFLOW_ERROR_CODES = (
     "not_in_closure_review",
     "not_pending_closure_council",
     "reopen_notes_required",
+    "criteria_unanswered",
+    "client_out_of_date",
+    "closure_criteria_not_met",
+    "sufficient_criteria_not_met",
+    "return_notes_required",
     # recurrence and drafts
     "not_flagged_recurring",
     "recurrence_already_reviewed",
@@ -80,6 +85,9 @@ WORKFLOW_ERROR_CODES = (
     "upload_not_found",
     "direct_upload_unavailable",
     "storage_unavailable",
+    "file_unavailable",
+    "file_temporarily_unavailable",
+    "report_locked",
     "duplicate_request",
     # AI (advisory)
     "ai_error",

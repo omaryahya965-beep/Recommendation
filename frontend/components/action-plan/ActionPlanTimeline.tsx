@@ -4,7 +4,7 @@ import { Check, Link2, Lock, Paperclip } from "lucide-react";
 
 import { Callout, DataField, ProgressBar } from "@/components/ui/Base";
 import { cn } from "@/lib/cn";
-import { evidenceByStep, planProgress, sortSteps, stepState, type StepState } from "@/lib/case";
+import { caseCompletion, evidenceByStep, sortSteps, stepState, type StepState } from "@/lib/case";
 import { formatDate } from "@/lib/format";
 import { PLAN_STATUS_LABELS, T, useI18n } from "@/lib/i18n";
 import { parseStep } from "@/lib/planStep";
@@ -62,7 +62,7 @@ export function ActionPlanTimeline({
 
   const steps = sortSteps(plan.steps);
   const evidence = evidenceByStep(rec);
-  const progress = planProgress(plan);
+  const progress = caseCompletion(rec);
 
   const statusClass =
     plan.status === "approved"

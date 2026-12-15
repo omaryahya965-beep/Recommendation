@@ -11,6 +11,7 @@ from django.db import connection
 from django.test import TransactionTestCase
 from rest_framework.test import APIClient
 
+from apps.workflow.criteria import CRITERIA
 from apps.audits.models import AuditReport, Recommendation
 from apps.core.models import AuditTrail
 from apps.core.testing import (
@@ -141,7 +142,7 @@ class ConcurrentTransitionTests(TransactionTestCase):
         drive_to_in_progress(self.users, self.report, self.rec)
         finish_steps_and_evidence(self.users, self.rec)
         submit_to_audit(self.users, self.rec)
-        statuses = self.race("audit", f"/api/recommendations/{self.rec.id}/verify/", {"decision": "sufficient"})
+        statuses = self.race("audit", f"/api/recommendations/{self.rec.id}/verify/", {"decision": "sufficient", "criteria": dict.fromkeys(CRITERIA, "yes")})
         self.assert_one_success(statuses)
         self.assertEqual(self.rec.verifications.count(), 1)
 

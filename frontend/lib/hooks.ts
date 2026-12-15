@@ -92,6 +92,7 @@ export interface WorkflowActionInput {
 export function useWorkflowAction(id: number) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  const [reloadRequired, setReloadRequired] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
 
   const mutation = useGuardedMutation({
@@ -99,6 +100,7 @@ export function useWorkflowAction(id: number) {
       api(`/api/recommendations/${id}/${path}`, { method: "POST", body, formData }),
     onSuccess: (_data, variables) => {
       setError(null);
+      setReloadRequired(false);
       setSuccess(variables.successMessage ?? T.common.actionRecorded);
       const reportId = queryClient.getQueryData<RecommendationDetail>(["recommendation", id])?.report;
       invalidateRecommendationViews(queryClient, { id, reportId });
@@ -107,6 +109,11 @@ export function useWorkflowAction(id: number) {
     onError: (err) => {
       setSuccess(null);
       setError(errorMessage(err));
+      // Review G3: the page predates a server rule (e.g. the verification
+      // criteria); only a reload brings the current form.
+      setReloadRequired(
+        err instanceof ApiError && (err.body as { code?: string } | null)?.code === "client_out_of_date"
+      );
       // 409: the server refused by its workflow rules — often because the
       // case moved on since this screen loaded. Reload it, so the page shows
       // what is actually possible now (the message stays visible).
@@ -117,7 +124,7 @@ export function useWorkflowAction(id: number) {
     },
   });
 
-  return { mutation, error, success, clearError: () => setError(null) };
+  return { mutation, error, success, reloadRequired, clearError: () => setError(null) };
 }
 
 export type WorkflowAction = ReturnType<typeof useWorkflowAction>;

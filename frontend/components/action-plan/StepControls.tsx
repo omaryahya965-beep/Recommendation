@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, RotateCcw } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Base";
 import { cn } from "@/lib/cn";
@@ -10,36 +10,61 @@ import { T, useI18n } from "@/lib/i18n";
 import type { ActionStep } from "@/lib/types";
 import type { StepState } from "@/lib/case";
 
-const COMMIT_KEYS = new Set([
-  "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown",
-]);
+/** Quiet time after the last change before a keyboard/drag change is saved. */
+export const PROGRESS_SAVE_DELAY_MS = 700;
 
 /**
- * Step progress. Controlled, and committed when the user lets go — pointer
- * release, a keyboard change or leaving the control — so keyboard users can
- * record progress too. The last sent value is remembered so one gesture never
- * posts twice.
+ * Step progress (D15). Every key press or drag moves the value at once; the
+ * value is saved once, when the user stops (PROGRESS_SAVE_DELAY_MS of quiet),
+ * releases the pointer or leaves the control. So five arrow presses are five
+ * steps on screen and one save (one history entry). The control is never
+ * disabled or remounted by a save in flight, so focus and key presses are
+ * never lost; a new server value is taken over only when nothing is pending.
  */
 export function ProgressSlider({
   initial,
   disabled,
   label,
   onCommit,
+  onLive,
   className,
 }: {
   initial: number;
   disabled: boolean;
   label: string;
   onCommit: (value: number) => void;
+  /** The value on screen, before it is saved (for the step's state label). */
+  onLive?: (value: number | null) => void;
   className?: string;
 }) {
   const [value, setValue] = useState(initial);
-  const lastSent = useRef(initial);
-  const commit = (next: number) => {
-    if (next === lastSent.current) return;
-    lastSent.current = next;
-    onCommit(next);
+  const [seen, setSeen] = useState(initial);
+  const [dirty, setDirty] = useState(false);
+  if (initial !== seen) {
+    setSeen(initial);
+    if (!dirty) setValue(initial);
+  }
+  const timer = useRef<number | null>(null);
+  const cancel = () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
   };
+  useEffect(() => cancel, []);
+
+  const flush = (next: number) => {
+    cancel();
+    setDirty(false);
+    onLive?.(null);
+    if (next !== seen) onCommit(next);
+  };
+  const change = (next: number) => {
+    setValue(next);
+    setDirty(true);
+    onLive?.(next);
+    cancel();
+    timer.current = window.setTimeout(() => flush(next), PROGRESS_SAVE_DELAY_MS);
+  };
+
   return (
     <span className={cn("inline-flex items-center gap-2", className)}>
       <input
@@ -50,12 +75,11 @@ export function ProgressSlider({
         step={10}
         value={value}
         disabled={disabled}
-        onChange={(event) => setValue(Number(event.currentTarget.value))}
-        onPointerUp={(event) => commit(Number(event.currentTarget.value))}
-        onKeyUp={(event) => {
-          if (COMMIT_KEYS.has(event.key)) commit(Number(event.currentTarget.value));
+        onChange={(event) => change(Number(event.currentTarget.value))}
+        onPointerUp={(event) => flush(Number(event.currentTarget.value))}
+        onBlur={(event) => {
+          if (dirty) flush(Number(event.currentTarget.value));
         }}
-        onBlur={(event) => commit(Number(event.currentTarget.value))}
         className="h-2 w-full min-w-24 cursor-pointer appearance-none rounded-lg bg-line accent-primary disabled:cursor-not-allowed"
         aria-label={label}
         aria-valuetext={`${value}%`}
@@ -72,11 +96,13 @@ export function StepControls({
   step,
   state,
   action,
+  onLive,
   className,
 }: {
   step: ActionStep;
   state: StepState;
   action: WorkflowAction;
+  onLive?: (value: number | null) => void;
   className?: string;
 }) {
   useI18n();
@@ -109,12 +135,11 @@ export function StepControls({
   return (
     <div className={cn("flex flex-wrap items-center gap-3", className)}>
       <ProgressSlider
-        // Remounts with the server value whenever it changes.
-        key={`${step.id}:${step.progress_percent}`}
         initial={step.progress_percent}
-        disabled={step.is_done || action.mutation.isPending}
+        disabled={step.is_done}
         label={`${T.plan.progress}: ${step.title}`}
         onCommit={(value) => post({ progress_percent: value })}
+        onLive={onLive}
         className="min-w-0 flex-1"
       />
       <Button

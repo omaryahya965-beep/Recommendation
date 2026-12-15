@@ -6,19 +6,21 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { Button, Callout, Card, ErrorBanner, Field, Select, TextInput } from "@/components/ui/Base";
+import { Button, Callout, Card, CharCount, ErrorBanner, Field, Select, TextInput } from "@/components/ui/Base";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { api, errorMessage } from "@/lib/api";
 import { ENGAGEMENT_TYPE_LABELS, T, useI18n } from "@/lib/i18n";
 import type { AuditReport, Department, Paginated } from "@/lib/types";
 import { useGuardedMutation } from "@/lib/useGuardedMutation";
-import { isoDateFromToday, MAX_RESPONSE_DEADLINE_DAYS } from "@/lib/limits";
+import { isoDateFromToday, MAX_RESPONSE_DEADLINE_DAYS, REPORT_TITLE_MAX } from "@/lib/limits";
+import { maxLength } from "@/lib/validation";
 
 export default function NewReportPage() {
   const { locale } = useI18n();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [title, setTitle] = useState("");
+  const titleError = maxLength(title, REPORT_TITLE_MAX, T.reports.reportTitle);
   const [department, setDepartment] = useState("");
   const [engagementType, setEngagementType] = useState("assurance");
   const [deadline, setDeadline] = useState("");
@@ -86,8 +88,16 @@ export default function NewReportPage() {
           }}
           className="grid gap-5"
         >
-          <Field label={T.reports.reportTitle}>
-            <TextInput value={title} onChange={(event) => setTitle(event.target.value)} required autoFocus />
+          {/* D23: the limit is shown while typing, not after the save fails. */}
+          <Field label={`${T.reports.reportTitle} *`} error={titleError ?? undefined}>
+            <TextInput
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              aria-invalid={titleError ? true : undefined}
+              required
+              autoFocus
+            />
+            <CharCount length={title.length} max={REPORT_TITLE_MAX} />
           </Field>
           <Field label={T.common.department}>
             <Select value={department} onChange={(event) => setDepartment(event.target.value)} required>
@@ -119,7 +129,7 @@ export default function NewReportPage() {
           <ErrorBanner message={error} />
 
           <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-line/60">
-            <Button type="submit" disabled={createReport.isPending || !title.trim() || !department} className="font-bold shadow-md">
+            <Button type="submit" disabled={createReport.isPending || !title.trim() || Boolean(titleError) || !department} className="font-bold shadow-md">
               {T.common.save}
             </Button>
             <Link

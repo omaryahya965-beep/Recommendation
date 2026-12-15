@@ -11,7 +11,7 @@ import { cn } from "@/lib/cn";
 import type { WorkflowAction } from "@/lib/hooks";
 import { T, useI18n } from "@/lib/i18n";
 import type { RecommendationDetail } from "@/lib/types";
-import { prepareFileSubmission } from "@/lib/upload";
+import { DEFAULT_MAX_BYTES, prepareFileSubmission, validateSelectedFile } from "@/lib/upload";
 import { NOTE_MAX } from "@/lib/limits";
 
 /**
@@ -54,9 +54,11 @@ export function EvidenceUploadForm({
   const busy = uploading || action.mutation.isPending;
 
   const choose = (next: File | null) => {
-    setFile(next);
+    // The camera input bypasses FilePicker: same checks (D7).
+    const problem = next ? validateSelectedFile(next, DEFAULT_MAX_BYTES) : null;
+    setFile(problem ? null : next);
     setFailed(false);
-    setLocalError(null);
+    setLocalError(problem);
     // The previous upload's server error no longer describes this file.
     action.clearError();
   };

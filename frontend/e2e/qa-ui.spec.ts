@@ -207,11 +207,11 @@ test("BUG-24: the definition button explains a linked tile without leaving the p
   const url = page.url();
   const hint = tile.getByRole("button", { name: T.insights.howCalculated });
   await hint.click();
-  await expect(tile.getByRole("tooltip")).toBeVisible();
+  await expect(page.getByRole("tooltip")).toBeVisible();
   expect(page.url()).toBe(url);
   await page.mouse.move(0, 0);
   await hint.blur();
-  await expect(tile.getByRole("tooltip")).toBeHidden();
+  await expect(page.getByRole("tooltip")).toBeHidden();
   // The rest of the tile still opens the list.
   const box = (await tile.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height - 8);

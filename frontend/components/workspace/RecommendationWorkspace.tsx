@@ -192,7 +192,7 @@ export function RecommendationWorkspace({ id, role }: { id: number; role: Role }
         <div className="min-w-0 space-y-5">
           <SuccessBanner message={action.success ?? (searchParams.get("saved") ? T.create.editSaved : null)} />
           {/* A refused action whose form is gone (the case moved on) still says why. */}
-          {action.error && !primary ? <ErrorBanner message={action.error} /> : null}
+          {action.error && !primary ? <ErrorBanner message={action.error} reload={action.reloadRequired} /> : null}
           {/* The record file first: its five parts side by side; each opens as a
               page inside the page. Then the current action. */}
           <section

@@ -32,9 +32,10 @@ function reviewStateMeta(state: EvidenceReviewState) {
       label: T.evidenceRegister.statusAccepted,
       className: "text-success-dark",
     },
+    // D35: neutral — the file was assessed in a round that asked for more work.
     rejected: {
       label: T.evidenceRegister.statusRejected,
-      className: "text-danger-dark",
+      className: "text-warning-dark",
     },
   };
   return map[state];
@@ -355,7 +356,8 @@ export function EvidenceRegister({
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         title={T.evidenceRegister.deleteFile}
-        body={T.evidenceRegister.deleteConfirm}
+        // D34: the dialog names the file being deleted.
+        body={T.evidenceRegister.deleteConfirm.replace("{name}", pendingDelete?.file ?? "")}
         confirmLabel={T.common.delete}
         tone="danger"
         busy={Boolean(action?.mutation.isPending)}

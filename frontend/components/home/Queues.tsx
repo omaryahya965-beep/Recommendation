@@ -14,40 +14,50 @@ export type QueueMeta = "deadline" | "waiting";
  * The one fact that orders a queue row: how late, how soon, or how long it
  * has waited. Uses the server's binding deadline (W1) and its owner rule (W2).
  */
+/** A chip's label: truncated with an ellipsis, the whole label as its title. */
+function ChipText({ children }: { children: string }) {
+  return (
+    <span className="min-w-0 truncate" title={children}>
+      {children}
+    </span>
+  );
+}
+
 export function CaseDue({ item, meta = "deadline" }: { item: RecommendationListItem; meta?: QueueMeta }) {
   useI18n();
-  const chip = "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-bold";
+  // D31: never wider than its card or cell; one line, the full text on hover.
+  const chip = "inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-bold";
   if (meta === "waiting") {
     return (
       <span className={cn(chip, item.days_waiting > 7 ? "bg-warning-light text-warning-dark" : "bg-subtle text-ink-soft")}>
-        <Hourglass className="size-3" aria-hidden />
-        {item.days_waiting > 0
+        <Hourglass className="size-3 shrink-0" aria-hidden />
+        <ChipText>{item.days_waiting > 0
           ? T.home.waitingDays.replace("{days}", dayCount(item.days_waiting))
-          : T.home.waitingToday}
+          : T.home.waitingToday}</ChipText>
       </span>
     );
   }
   if (item.overdue) {
     return (
       <span className={cn(chip, "bg-danger-light text-danger-dark")}>
-        <AlarmClock className="size-3" aria-hidden />
-        {T.workflow.overdueBy.replace("{days}", dayCount(item.days_overdue ?? 0, "accusative"))}
+        <AlarmClock className="size-3 shrink-0" aria-hidden />
+        <ChipText>{T.workflow.overdueBy.replace("{days}", dayCount(item.days_overdue ?? 0, "accusative"))}</ChipText>
       </span>
     );
   }
   if (item.response_overdue) {
     return (
       <span className={cn(chip, "bg-warning-light text-warning-dark")}>
-        <AlarmClock className="size-3" aria-hidden />
-        {T.workflow.responseLate}
+        <AlarmClock className="size-3 shrink-0" aria-hidden />
+        <ChipText>{T.workflow.responseLate}</ChipText>
       </span>
     );
   }
   if (item.due_in_days != null) {
     return (
       <span className={cn(chip, item.due_in_days <= 7 ? "bg-warning-light text-warning-dark" : "bg-subtle text-ink-soft")}>
-        <CalendarClock className="size-3" aria-hidden />
-        {item.due_in_days === 0 ? T.workflow.dueToday : T.workflow.dueIn.replace("{days}", dayCount(item.due_in_days))}
+        <CalendarClock className="size-3 shrink-0" aria-hidden />
+        <ChipText>{item.due_in_days === 0 ? T.workflow.dueToday : T.workflow.dueIn.replace("{days}", dayCount(item.due_in_days))}</ChipText>
       </span>
     );
   }

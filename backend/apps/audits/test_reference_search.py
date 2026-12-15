@@ -37,3 +37,33 @@ class ReferenceSearchTests(TestCase):
         c.force_authenticate(self.users["other_head"])
         res = c.get("/api/recommendations/", {"search": f"REC-{self.rec.id:04d}"})
         self.assertEqual(res.json()["count"], 0)
+
+
+class ExactReferenceTests(TestCase):
+    """QA round 3, D20: "RPT-5" matched RPT-0045 and RPT-0035. A reference or a
+    bare number is an exact id; only words match partially."""
+
+    def setUp(self):
+        from apps.audits.models import AuditReport, Recommendation
+        from apps.core.testing import make_world
+
+        self.muni, self.dept, self.users, self.report, self.rec = make_world()
+        AuditReport.objects.filter(pk=self.report.pk).update(status=AuditReport.Status.RATIFIED)
+        Recommendation.objects.filter(pk=self.rec.pk).update(status="in_progress")
+        self.decoy = Recommendation.objects.create(
+            report=self.report, text=f"Finding number {self.rec.id}5 and {self.rec.id}", risk_level="low", status="in_progress"
+        )
+        self.api = APIClient()
+        self.api.force_authenticate(self.users["audit"])
+
+    def ids(self, term):
+        res = self.api.get("/api/recommendations/", {"search": term})
+        return {row["id"] for row in res.json()["results"]}
+
+    def test_bare_number_and_reference_are_exact(self):
+        for term in (str(self.rec.id), f"REC-{self.rec.id}", f"REC-{self.rec.id:04d}"):
+            with self.subTest(term=term):
+                self.assertEqual(self.ids(term), {self.rec.id})
+
+    def test_words_still_match_partially(self):
+        self.assertEqual(self.ids("Finding numb"), {self.decoy.id})

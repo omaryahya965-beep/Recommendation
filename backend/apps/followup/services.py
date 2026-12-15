@@ -109,6 +109,7 @@ def build_followup_snapshot(municipality, period_start, period_end):
             "closed_in_period": state["closed_in_period"],
             "resolution": state["resolution"],
             "history_incomplete": state["history_incomplete"],
+            "reconstructed": state["reconstructed"],
         })
 
     return _aggregate(
@@ -153,6 +154,7 @@ def _aggregate(items, *, as_of, as_of_date, period_start, period_end, generated_
         "response_overdue": sum(1 for item in items if item["response_overdue"]),
         "high_risk_open": sum(1 for item in open_items if item["risk_level"] == Recommendation.RiskLevel.HIGH),
         "history_incomplete": sum(1 for item in items if item["history_incomplete"]),
+        "reconstructed": sum(1 for item in items if item.get("reconstructed")),
     }
 
     departments = defaultdict(list)

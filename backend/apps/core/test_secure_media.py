@@ -14,6 +14,9 @@ from apps.workflow import services
 from apps.workflow.models import Evidence, ManagementResponse
 
 
+from cloudinary.exceptions import NotFound  # noqa: E402
+
+
 class FakeCloudinary:
     """public_id -> delivery type ("upload" = public, "private")."""
 
@@ -23,12 +26,12 @@ class FakeCloudinary:
 
     def resource(self, public_id, resource_type="image", type="upload", **kwargs):
         if self.assets.get(public_id) != type:
-            raise Exception(f"Resource not found - {public_id}")
+            raise NotFound(f"Resource not found - {public_id}")
         return {"public_id": public_id, "type": type, "resource_type": resource_type}
 
     def rename(self, from_id, to_id, resource_type="image", type="upload", to_type=None, **kwargs):
         if self.assets.get(from_id) != type:
-            raise Exception(f"Resource not found - {from_id}")
+            raise NotFound(f"Resource not found - {from_id}")
         self.assets[from_id] = to_type
         self.renames.append((from_id, type, to_type))
         return {"public_id": to_id, "type": to_type}
@@ -95,15 +98,16 @@ class SecureMediaIdempotencyTests(TestCase):
         self.assertEqual(len(fake.renames), 1, "a second run changes nothing")
         self.assertIn("changed=0 already=2 missing=1 failed=0", out)
 
-    def test_revert_restores_public_delivery(self):
+    def test_revert_restores_only_what_apply_changed(self):
+        """G2: the file that was private from the start stays private."""
         fake = self.fake()
         self.run_command(fake, "--apply")
-        out, _ = self.run_command(fake, "--revert", "--dry-run")
+        out, ids = self.run_command(fake, "--revert", "--dry-run")
         self.assertIn("would make public", out)
         self.assertEqual(len(fake.renames), 1)
         self.run_command(fake, "--revert", "--apply")
-        self.assertEqual(set(fake.assets.values()), {"upload"})
-        self.assertEqual([to for _, _, to in fake.renames[1:]], ["upload", "upload"])
+        self.assertEqual(fake.assets[ids["evidence/already.pdf"]], "private")
+        self.assertEqual([to for _, _, to in fake.renames[1:]], ["upload"])
 
     def test_apply_and_dry_run_together_are_refused(self):
         with self.assertRaises(CommandError):

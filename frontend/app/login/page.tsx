@@ -27,6 +27,7 @@ import { ROLE_LABELS, T, useI18n } from "@/lib/i18n";
 import type { Role } from "@/lib/types";
 
 import "./login.css";
+import { afterLogin } from "@/lib/redirect";
 
 // Demo quick-login is a local-development convenience. The password is NOT in
 // source: it comes from build-time env vars that exist only in a developer's
@@ -126,7 +127,9 @@ export default function LoginPage() {
       queryClient.clear();
       if (remember) localStorage.setItem(REMEMBER_KEY, user);
       else localStorage.removeItem(REMEMBER_KEY);
-      router.replace(ROLE_HOME[auth.user.role] ?? "/login");
+      // D27: a validated same-origin deep link, else the role's home.
+      const next = new URLSearchParams(window.location.search).get("next");
+      router.replace(afterLogin(auth.user.role, next, ROLE_HOME[auth.user.role] ?? "/login"));
     } catch (err) {
       const failure = classifyLoginError(err);
       setCredentialsFailed(failure.kind === "credentials");

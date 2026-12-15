@@ -18,15 +18,27 @@ const TRANSITION_KEYS = new Set(["from_status", "to_status", "system"]);
  * the file's own name, the step, the plan's date and owner. Internal values
  * (ids, storage paths, codes) stay in the "details" view only.
  */
+/** A field of the details view in the reader's words (D14), never the raw key. */
+export function fieldLabel(key: string): string {
+  const labels = T.trail.fields as Record<string, string>;
+  const criteria = T.checklist as Record<string, string>;
+  return labels[key] ?? criteria[key] ?? key.replace(/_/g, " ");
+}
+
 /** A metadata value for the details view: nested objects and lists as text, never "[object Object]". */
-export function metaValueText(value: unknown): string {
+export function metaValueText(value: unknown, key?: string): string {
   if (value === null || value === undefined || value === "") return "—";
-  if (Array.isArray(value)) return value.map(metaValueText).join(", ");
+  if (typeof value === "boolean") return value ? T.trail.yes : T.trail.no;
+  if (Array.isArray(value)) return value.map((item) => metaValueText(item)).join(", ");
   if (typeof value === "object") {
     return Object.keys(value as Record<string, unknown>)
       .sort()
-      .map((key) => `${key}: ${metaValueText((value as Record<string, unknown>)[key])}`)
+      .map((inner) => `${fieldLabel(inner)}: ${metaValueText((value as Record<string, unknown>)[inner], inner)}`)
       .join(", ");
+  }
+  if (key === "progress_percent" && typeof value === "number") return `${value}%`;
+  if (typeof value === "string" && ["yes", "no", "na"].includes(value) && key && key in (T.checklist as object)) {
+    return T.checklist[value as "yes" | "no" | "na"];
   }
   return String(value);
 }
@@ -141,9 +153,9 @@ function TrailRow({ entry, isLast }: { entry: TrailEntry; isLast: boolean }) {
                 {extras.map((key) => (
                   <div key={key} className="contents">
                     <dt className="font-mono font-bold text-muted" dir="ltr">
-                      {key}
+                      {fieldLabel(key)}
                     </dt>
-                    <dd className="break-words text-ink font-medium">{metaValueText(metadata[key])}</dd>
+                    <dd className="break-words text-ink font-medium">{metaValueText(metadata[key], key)}</dd>
                   </div>
                 ))}
               </dl>

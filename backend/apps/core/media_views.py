@@ -98,15 +98,37 @@ def serve_protected_file(field_file, request=None):
 
     from apps.core.cloudinary_storage import CloudinaryMediaStorage
 
+    from apps.core.cloudinary_storage import AssetMissing, AssetTemporarilyUnavailable
+
+    # D22: a file that is gone is a translated error in the app, never a
+    # link to Cloudinary's raw JSON page and never a 500.
+    unavailable = JsonResponse(
+        {"detail": "The file is not available.", "code": "file_unavailable", "params": {"name": os.path.basename(field_file.name)}},
+        status=404,
+    )
     name = os.path.basename(field_file.name)
     if isinstance(field_file.storage, CloudinaryMediaStorage):
         params = request.query_params if request is not None else {}
         attachment = params.get("download") == "1"
-        url = field_file.storage.url(field_file.name, attachment=attachment)
+        try:
+            url = field_file.storage.url(field_file.name, attachment=attachment)
+        except AssetMissing:
+            return unavailable
+        except AssetTemporarilyUnavailable:
+            # G2: never a link signed for a guessed type.
+            return JsonResponse(
+                {"detail": "The file storage is temporarily unavailable. Try again in a minute.",
+                 "code": "file_temporarily_unavailable", "params": {"name": name}},
+                status=503,
+            )
         if params.get("link") == "1":
             return JsonResponse({"url": url, "name": name, "storage": "signed_link"})
         return redirect(url)
-    response = FileResponse(field_file.open("rb"), filename=name)
+    try:
+        handle = field_file.open("rb")
+    except (FileNotFoundError, OSError):
+        return unavailable
+    response = FileResponse(handle, filename=name)
     response["X-Content-Type-Options"] = "nosniff"
     response["Content-Security-Policy"] = "sandbox"
     return response

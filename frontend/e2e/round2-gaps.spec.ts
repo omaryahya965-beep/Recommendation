@@ -7,7 +7,7 @@ import { T as AR } from "../lib/i18n/ar";
 import { apiGet, apiPost } from "./support/api";
 import { signIn } from "./support/auth";
 import type { UserKey } from "./support/env";
-import { caseAfterPartialVerification } from "./support/qa";
+import { ALL_CRITERIA_YES, caseAfterPartialVerification } from "./support/qa";
 
 test("team progress is never 100% while an assigned case is open", async ({ page, request }) => {
   const { body } = await apiGet<{ employees: { employee: { id: number; name: string }; open: number; completed: number; completion_rate: number }[] }>(
@@ -80,7 +80,7 @@ test("2.3: the verification summary always shows the latest decision", async ({ 
   // Corrected evidence, resubmitted, Sufficient.
   expect((await apiPost(request, "employee", `/api/recommendations/${id}/mark-implemented/`)).status).toBe(200);
   await apiPost(request, "head", `/api/recommendations/${id}/review-implementation/`, { accept: true });
-  await apiPost(request, "audit", `/api/recommendations/${id}/verify/`, { decision: "sufficient", notes: "complete" });
+  await apiPost(request, "audit", `/api/recommendations/${id}/verify/`, { decision: "sufficient", notes: "complete", criteria: ALL_CRITERIA_YES });
   await expectPill("sufficient");
 
   // Council reopens: the summary still names the latest verification (Sufficient).

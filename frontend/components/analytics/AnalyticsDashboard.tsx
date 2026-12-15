@@ -25,6 +25,7 @@ import { formatDateTime, plural } from "@/lib/format";
 import { T, useI18n } from "@/lib/i18n";
 import { MODERATE } from "@/lib/queryPolicy";
 import type { Role } from "@/lib/types";
+import { useFontsReady } from "@/lib/tableMetrics";
 
 function registerBase(role: Role) {
   if (role === "audit") return "/audit/recommendations";
@@ -176,9 +177,43 @@ function Aging({ data, base }: { data: AnalyticsPayload; base: string }) {
 }
 
 function Departments({ data, base }: { data: AnalyticsPayload; base: string }) {
+  useFontsReady(); // G6: measure columns in the web font, not the fallback
   const rows = departmentPressure(data);
   return (
     <Panel title={T.insights.departmentsTitle} hint={T.insights.departmentsHint} testId="analytics-departments">
+      {/* D38: up to 1024 px a stacked card per department, never a sideways scroll. */}
+      <ul className="space-y-2.5 lg:hidden" data-testid="department-cards">
+        {rows.map((row) => (
+          <li key={row.department} className="rounded-xl border border-line bg-surface p-3.5">
+            <a
+              href={`${base}?report__department=${row.department}&issued=true`}
+              className="block font-semibold text-ink hover:text-primary-dark hover:underline [overflow-wrap:anywhere]"
+            >
+              {row.name}
+            </a>
+            <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-2 text-[12px]">
+              {(
+                [
+                  [T.analytics.colTotal, row.total],
+                  [T.analytics.colOpen, row.open],
+                  [T.analytics.colOverdue, row.overdue],
+                  [T.insights.colOverdueRate, `${row.overdue_rate}%`],
+                  [T.analytics.colHighRisk, row.high_risk],
+                  [T.insights.colExecution, `${row.execution_rate}%`],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="truncate text-muted">{label}</dt>
+                  <dd className="font-mono font-bold text-navy" dir="ltr">
+                    {value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden lg:block">
       <LedgerTable
         headers={[
           T.analytics.colDepartment,
@@ -218,6 +253,7 @@ function Departments({ data, base }: { data: AnalyticsPayload; base: string }) {
           </tr>
         ))}
       </LedgerTable>
+      </div>
     </Panel>
   );
 }

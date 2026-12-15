@@ -56,11 +56,14 @@ def _display_title(text: str) -> str:
 
 
 def _brief(rec) -> dict:
+    from apps.workflow.presentation import facts as workflow_facts
+
     plan = getattr(rec, "action_plan", None)
-    overdue = is_overdue(rec)
-    days_overdue = 0
-    if overdue and plan and plan.target_date:
-        days_overdue = (timezone.localdate() - plan.target_date).days
+    # D28/D17: overdue and its days come from the one server definition
+    # (binding deadline), never from the plan date alone.
+    state = workflow_facts(rec)
+    overdue = state["is_overdue"]
+    days_overdue = state["days_overdue"]
     return {
         "id": rec.id,
         "reference": record_code(rec.id),
@@ -137,7 +140,7 @@ def tool_get_department_statistics(user, department: str = ""):
         qs = qs.filter(report__department_id=user.department_id)
     total = qs.count()
     closed = qs.filter(status=S.CLOSED).count()
-    overdue = qs.filter(status__in=ACTIVE, action_plan__target_date__lt=timezone.localdate()).count()
+    overdue = _overdue(qs.exclude(status=S.DRAFT), timezone.localdate()).count()
     recurring = qs.filter(is_recurring=True).count()
     return {
         "department": department or (user.department.name if user.department_id else "scoped"),
@@ -156,9 +159,9 @@ def _issued(user):
 
 def _overdue(qs, today):
     # Same rule as the dashboards: the binding deadline, while the department owns the next step.
-    from apps.workflow.presentation import overdue_q
+    from apps.workflow.overdue import overdue_queryset
 
-    return qs.filter(overdue_q(today)).order_by("binding_deadline")
+    return overdue_queryset(qs, today).order_by("binding_deadline")
 
 
 def tool_get_overdue_recommendations(user):
@@ -248,15 +251,15 @@ def tool_get_followup_reports(user):
     ]
 
 
+def _approaching(qs, today):
+    # G3: the binding deadline while the department owns the next step.
+    from apps.workflow.overdue import approaching_queryset
+
+    return approaching_queryset(qs, today).order_by("binding_deadline", "id")
+
+
 def tool_get_approaching_deadlines(user):
-    today = timezone.localdate()
-    until = today + timedelta(days=14)
-    qs = _qs(user).filter(
-        status__in=ACTIVE,
-        action_plan__target_date__gte=today,
-        action_plan__target_date__lte=until,
-    )
-    return [_brief(r) for r in qs.order_by("action_plan__target_date")[:20]]
+    return [_brief(r) for r in _approaching(_issued(user), timezone.localdate())[:20]]
 
 
 def tool_get_insufficient_verification(user):
@@ -274,13 +277,8 @@ def tool_get_portfolio(user):
     drafts = _qs(user).filter(status=S.DRAFT).count()
     qs = _issued(user)
     today = timezone.localdate()
-    until = today + timedelta(days=14)
     overdue_qs = _overdue(qs, today)
-    approaching_qs = qs.filter(
-        status__in=ACTIVE,
-        action_plan__target_date__gte=today,
-        action_plan__target_date__lte=until,
-    )
+    approaching_qs = _approaching(qs, today)
     status_rows = qs.values("status").annotate(c=Count("id"))
     risk_rows = qs.values("risk_level").annotate(c=Count("id"))
     dept_overdue = list(
@@ -293,7 +291,7 @@ def tool_get_portfolio(user):
         "by_status": {row["status"]: row["c"] for row in status_rows},
         "by_risk": {row["risk_level"]: row["c"] for row in risk_rows},
         "overdue": _bucket(overdue_qs),
-        "approaching_deadline": _bucket(approaching_qs.order_by("action_plan__target_date")),
+        "approaching_deadline": _bucket(approaching_qs),
         "high_risk_open": _bucket(
             qs.filter(risk_level=Recommendation.RiskLevel.HIGH, status__in=OPEN)
         ),

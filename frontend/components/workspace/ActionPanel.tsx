@@ -14,6 +14,7 @@ import { AuditReviewPanel, DecisionPanel } from "@/components/case/ReviewPanels"
 import { EvidenceUploadForm } from "@/components/evidence/EvidenceUploadForm";
 import { ExpandableSection } from "@/components/mobile/ExpandableSection";
 import { Button, Callout, DataField, ErrorBanner, Field, ProgressBar, TextArea } from "@/components/ui/Base";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { DecisionRecord, VerificationPanel } from "@/components/verification/VerificationPanel";
 import { evidenceByStep, latestVerification, sortSteps, stepState, type StepState } from "@/lib/case";
 import { cn } from "@/lib/cn";
@@ -72,7 +73,15 @@ export function OutstandingRequest({ rec }: { rec: RecommendationDetail }) {
           {outstanding.by} · <span dir="ltr">{formatDate(outstanding.at)}</span>
         </p>
       ) : null}
-      <dl className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <dl className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {/* D24: what was rejected, next to the action, for the employee and the head. */}
+        {outstanding.rejected_items?.trim() ? (
+          <DataField label={T.verify.rejectedItems}>
+            <span data-testid="outstanding-rejected-items" className="whitespace-pre-wrap" dir="auto">
+              {outstanding.rejected_items}
+            </span>
+          </DataField>
+        ) : null}
         {outstanding.rejection_reason?.trim() ? (
           <DataField label={T.verify.returnReason}>{outstanding.rejection_reason}</DataField>
         ) : null}
@@ -114,7 +123,9 @@ function StepRow({
   canProgress: boolean;
 }) {
   useI18n();
-  const state = stepState(step, steps);
+  // D15: the label follows the slider as it moves, before the save.
+  const [live, setLive] = useState<number | null>(null);
+  const state = stepState(live === null ? step : { ...step, progress_percent: live }, steps);
   const parsed = parseStep(step.comments);
   const detail = parsed.description || parsed.unstructured;
   const parent = step.depends_on ? steps.find((candidate) => candidate.id === step.depends_on) : null;
@@ -158,7 +169,7 @@ function StepRow({
           ) : null}
         </p>
         {canProgress ? (
-          <StepControls step={step} state={state} action={action} className="mt-2.5" />
+          <StepControls step={step} state={state} action={action} onLive={setLive} className="mt-2.5" />
         ) : !step.is_done && step.progress_percent > 0 ? (
           <ProgressBar value={step.progress_percent} label={step.title} className="mt-2.5 max-w-xs" />
         ) : null}
@@ -238,7 +249,7 @@ export function ExecutionDesk({ rec, action }: { rec: RecommendationDetail; acti
         </section>
       ) : null}
 
-      <ErrorBanner message={action.error} />
+      <ErrorBanner message={action.error} reload={action.reloadRequired} />
 
       {canSubmit ? (
         <section className="rounded-xl border border-success/30 bg-success-light/25 p-4 md:p-5">
@@ -360,24 +371,102 @@ function PlanEditor({ rec, action }: { rec: RecommendationDetail; action: Workfl
   );
 }
 
-function ClosureSubmitPanel({ action }: { action: WorkflowAction }) {
+function ClosureSubmitPanel({ rec, action }: { rec: RecommendationDetail; action: WorkflowAction }) {
   useI18n();
   const [notes, setNotes] = useState("");
+  // D25: an irreversible referral is confirmed first, like the other moves.
+  const [confirming, setConfirming] = useState(false);
+  const availability = caseAction(rec, "submit_for_closure");
   return (
     <div className="space-y-4">
+      {/* D19: why the referral is not possible (a criterion answered "no"). */}
+      <BlockerList blockers={availability?.blockers} />
       <Field label={T.verify.closureNotes}>
         <TextArea maxLength={NOTE_MAX} rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} />
       </Field>
-      <ErrorBanner message={action.error} />
+      <ErrorBanner message={action.error} reload={action.reloadRequired} />
       <Button
         className="min-h-12 gap-2 font-bold"
-        onClick={() => action.mutation.mutate({ path: "submit-for-closure/", body: { notes } })}
-        disabled={action.mutation.isPending}
+        onClick={() => setConfirming(true)}
+        disabled={action.mutation.isPending || availability?.enabled === false}
       >
         <Send className="size-4" aria-hidden />
         {T.verify.submitForClosure}
       </Button>
+      <ConfirmDialog
+        open={confirming}
+        title={T.verify.submitForClosure}
+        body={
+          <div className="space-y-2">
+            <p>{T.verify.confirmReferral}</p>
+            <p className="text-[13px] text-ink-soft">{T.confirm.irreversible}</p>
+          </div>
+        }
+        confirmLabel={T.verify.submitForClosure}
+        tone="primary"
+        busy={action.mutation.isPending}
+        onConfirm={() => {
+          setConfirming(false);
+          action.mutation.mutate({ path: "submit-for-closure/", body: { notes } });
+        }}
+        onCancel={() => setConfirming(false)}
+      />
+      <ReturnToVerification rec={rec} action={action} />
     </div>
+  );
+}
+
+/** G1: closure review is never a dead end; audit can reopen its verification. */
+function ReturnToVerification({ rec, action }: { rec: RecommendationDetail; action: WorkflowAction }) {
+  useI18n();
+  const [reason, setReason] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const availability = caseAction(rec, "return_to_verification");
+  if (!availability) return null;
+  return (
+    <section className="space-y-3 border-t border-line pt-4" data-testid="return-to-verification">
+      <h3 className="text-[14px] font-bold text-ink">{T.verify.returnToVerification}</h3>
+      <p className="text-[13px] text-ink-soft">{T.verify.returnToVerificationHint}</p>
+      <Field label={`${T.verify.returnToVerificationReason} *`}>
+        <TextArea
+          maxLength={NOTE_MAX}
+          rows={2}
+          value={reason}
+          name="return_reason"
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </Field>
+      {error ? <p className="text-[12.5px] font-semibold text-danger" role="alert">{error}</p> : null}
+      <Button
+        variant="secondary"
+        className="min-h-11"
+        disabled={action.mutation.isPending || !availability.enabled}
+        onClick={() => {
+          if (!reason.trim()) {
+            setError(T.apiErrors.codes.return_notes_required);
+            return;
+          }
+          setError(null);
+          setConfirming(true);
+        }}
+      >
+        {T.verify.returnToVerification}
+      </Button>
+      <ConfirmDialog
+        open={confirming}
+        title={T.verify.returnToVerification}
+        body={<p>{T.verify.confirmReturnToVerification}</p>}
+        confirmLabel={T.verify.returnToVerification}
+        tone="primary"
+        busy={action.mutation.isPending}
+        onConfirm={() => {
+          setConfirming(false);
+          action.mutation.mutate({ path: "return-to-verification/", body: { notes: reason.trim() } });
+        }}
+        onCancel={() => setConfirming(false)}
+      />
+    </section>
   );
 }
 
@@ -466,6 +555,8 @@ export function ActionPanel({
     case "review_implementation":
       return (
         <div className="space-y-6">
+          {/* D24: the head checks the resubmitted work against what was rejected. */}
+          <OutstandingRequest rec={rec} />
           <ActionPlanTimeline rec={rec} />
           <DecisionPanel
             plain
@@ -482,7 +573,7 @@ export function ActionPanel({
     case "verify":
       return <VerificationPanel rec={rec} action={action} canVerify showHistory={false} />;
     case "submit_for_closure":
-      return <ClosureSubmitPanel action={action} />;
+      return <ClosureSubmitPanel rec={rec} action={action} />;
     case "council_closure":
       return <CouncilClosurePanel rec={rec} action={action} />;
     default:

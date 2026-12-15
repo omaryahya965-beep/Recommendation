@@ -21,6 +21,11 @@ export function interpolate(template: string, params?: Record<string, unknown>):
   const T = currentT();
   return template.replace(/\{(\w+)\}/g, (_, key: string) => {
     const value = params?.[key];
+    // D19: verification criteria arrive as ids; name them in the UI language.
+    if (key === "criteria" && Array.isArray(value)) {
+      const labels = T.checklist as Record<string, string>;
+      return value.map((id) => labels[String(id)] ?? String(id)).join(T.common.listSep);
+    }
     if (Array.isArray(value)) return value.join(T.common.listSep);
     return value === undefined || value === null ? "" : String(value);
   });
@@ -58,6 +63,25 @@ function firstText(value: unknown): string | null {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map(firstText).find(Boolean) ?? null;
   return null;
+}
+
+/**
+ * One message per field of a validation error, in the UI language, so a
+ * form can show each next to its own field (D16). Empty for other errors.
+ */
+export function fieldErrors(body: ApiErrorBody | null | undefined): Record<string, string> {
+  const T = currentT();
+  const english = getLocale() === "en";
+  const out: Record<string, string> = {};
+  if (!body || body.code !== "validation_error") return out;
+  for (const [field, codes] of Object.entries(body.field_codes ?? {})) {
+    const code = firstCode(codes);
+    out[field] =
+      (code && (messageForCode(code) ?? T.apiErrors.fieldCodes[code])) ||
+      (english ? firstText(body[field]) : null) ||
+      T.apiErrors.fieldCodes.invalid;
+  }
+  return out;
 }
 
 /** "Field: message" for each field of a validation error, in the UI language. */

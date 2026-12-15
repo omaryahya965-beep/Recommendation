@@ -2,9 +2,11 @@
 
 import { AlertTriangle, Info } from "lucide-react";
 import Link from "next/link";
-import { useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { cn } from "@/lib/cn";
+import { placeFloating } from "@/lib/floating";
 import { formatMonth, formatNumber } from "@/lib/format";
 import { T, useI18n } from "@/lib/i18n";
 
@@ -26,33 +28,93 @@ import { T, useI18n } from "@/lib/i18n";
 export function DefinitionHint({ text }: { text: string }) {
   useI18n();
   const id = useId();
-  const [open, setOpen] = useState(false);
+  // Pinned open by a tap/click; also shown on hover and keyboard focus.
+  const [pinned, setPinned] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const tip = useRef<HTMLSpanElement | null>(null);
+  const shown = pinned || hovered;
+
+  // D30: placed in the viewport (flip / shift / clamp, RTL-aware), never
+  // partly off-screen. Rendered in <body> so no card's overflow or transform
+  // can clip or move it.
+  const place = useCallback(() => {
+    const el = tip.current;
+    const button = anchor.current;
+    if (!el || !button) return;
+    el.style.maxWidth = "";
+    const box = el.getBoundingClientRect();
+    const placement = placeFloating(
+      button.getBoundingClientRect(),
+      { width: box.width, height: box.height },
+      { width: document.documentElement.clientWidth, height: window.innerHeight },
+      { rtl: document.documentElement.dir === "rtl" }
+    );
+    el.style.maxWidth = `${placement.maxWidth}px`;
+    el.style.left = `${placement.left}px`;
+    el.style.top = `${placement.top}px`;
+    el.dataset.side = placement.side;
+  }, []);
+  const mount = useCallback(
+    (el: HTMLSpanElement | null) => {
+      tip.current = el;
+      place();
+    },
+    [place]
+  );
+  useEffect(() => {
+    if (!shown) return;
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [shown, place]);
+
   return (
-    <span className="group/hint relative inline-flex">
+    <span className="relative inline-flex" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <button
+        ref={anchor}
         type="button"
         aria-label={T.insights.howCalculated}
         aria-describedby={id}
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        onBlur={() => setOpen(false)}
+        aria-expanded={shown}
+        onClick={() => setPinned((value) => !value)}
+        onFocus={() => setHovered(true)}
+        onBlur={() => {
+          setHovered(false);
+          setPinned(false);
+        }}
         onKeyDown={(event) => {
-          if (event.key === "Escape") setOpen(false);
+          if (event.key === "Escape") {
+            setHovered(false);
+            setPinned(false);
+          }
         }}
         className="inline-flex size-6 items-center justify-center rounded-full text-muted hover:bg-subtle hover:text-ink focus-visible:bg-subtle"
       >
         <Info className="size-3.5" aria-hidden />
       </button>
-      <span
-        id={id}
-        role="tooltip"
-        className={cn(
-          "pointer-events-none invisible absolute top-full z-30 mt-1 w-64 rounded-lg border border-line bg-elevated p-3 text-start text-[12px] font-medium leading-relaxed text-ink opacity-0 shadow-lg transition-opacity group-hover/hint:visible group-hover/hint:opacity-100 group-focus-within/hint:visible group-focus-within/hint:opacity-100 start-0",
-          open && "visible opacity-100"
-        )}
-      >
+      {/* The description is always available to aria-describedby, shown or not. */}
+      <span id={id} hidden>
         {text}
       </span>
+      {shown && typeof document !== "undefined"
+        ? createPortal(
+            <span
+              ref={mount}
+              role="tooltip"
+              data-testid="definition-tooltip"
+              className="pointer-events-none fixed z-[60] w-64 rounded-lg border border-line bg-elevated p-3 text-start text-[12px] font-medium leading-relaxed text-ink shadow-lg"
+              style={{ left: 0, top: 0 }}
+              dir={document.documentElement.dir || undefined}
+            >
+              {text}
+            </span>,
+            document.body
+          )
+        : null}
     </span>
   );
 }
@@ -348,7 +410,7 @@ export function ColumnChart({
       <details className="text-[12.5px]">
         <summary className="cursor-pointer font-semibold text-primary-dark">{T.insights.tableView}</summary>
         <div className="mt-2 overflow-x-auto">
-          <table className="w-full min-w-[18rem] border-collapse text-start">
+          <table className="w-full border-collapse text-start">
             <thead>
               <tr className="border-b border-line text-ink-soft">
                 <th scope="col" className="py-1.5 text-start font-semibold">{T.insights.month}</th>

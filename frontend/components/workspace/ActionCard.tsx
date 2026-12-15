@@ -18,7 +18,7 @@ import { cn } from "@/lib/cn";
 import { dayCount, formatDate } from "@/lib/format";
 import { T, useI18n } from "@/lib/i18n";
 import type { RecommendationDetail, Role } from "@/lib/types";
-import { closedTitle, STATUS_NEXT_ACTION } from "@/lib/workflow";
+import { closedTitle, responsibleText, STATUS_NEXT_ACTION } from "@/lib/workflow";
 
 type Tone = "mine" | "waiting" | "closed";
 
@@ -134,7 +134,7 @@ export function ActionCard({
           .replace("{who}", T.workflow.waitingOn[workflow.waiting_on])
           .replace("{days}", dayCount(workflow.days_waiting, "genitive"))
       : null;
-  const responsible = workflow?.next_actor?.user?.name ?? next.role;
+  const responsible = responsibleText(workflow, next.role);
   const deadline = workflow?.deadline ?? null;
   const original = workflow?.original_target_date ?? null;
   const reportAction = workflow?.report_action ?? null;
@@ -216,7 +216,7 @@ export function ActionCard({
             )}
           >
             <Fact label={T.common.responsible} icon={UserRound} tone={tone}>
-              {responsible}
+              <span data-testid="case-responsible">{responsible}</span>
             </Fact>
             <Fact
               label={deadline ? T.workflow.deadlineSource[deadline.source] : T.workflow.bindingDeadline}

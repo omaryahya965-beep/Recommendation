@@ -156,15 +156,21 @@ class RecommendationDetailSerializer(RecommendationListSerializer):
     similar_recommendation_text = serializers.SerializerMethodField()
     workflow = serializers.SerializerMethodField()
     reminders = serializers.SerializerMethodField()
+    decisions = serializers.SerializerMethodField()
 
     class Meta(RecommendationListSerializer.Meta):
         fields = RecommendationListSerializer.Meta.fields + [
             "text", "root_cause", "similar_recommendation",
             "similar_recommendation_text", "similarity_score",
             "response", "action_plan", "approvals", "evidence_files",
-            "verifications", "trail", "workflow", "reminders", "updated_at",
+            "verifications", "trail", "workflow", "reminders", "decisions", "updated_at",
         ]
         read_only_fields = fields
+
+    def get_decisions(self, obj):
+        from apps.workflow.presentation import decision_log
+
+        return decision_log(obj)
 
     def get_reminders(self, obj):
         """Reminders the engine sent on this case (superseded ones omitted)."""
@@ -220,16 +226,17 @@ class RecommendationCreateSerializer(serializers.ModelSerializer):
 
     def validate_text(self, value):
         if not (value or "").strip():
-            raise serializers.ValidationError("Recommendation text is required.")
+            raise serializers.ValidationError("Recommendation text is required.", code="blank")
         return value
 
     def validate_report(self, report):
         user = self.context["request"].user
+        # D21: named codes, so the UI says what is wrong instead of "invalid value".
         if report.municipality_id != user.municipality_id:
-            raise serializers.ValidationError("Report belongs to another municipality.")
+            raise serializers.ValidationError("Report belongs to another municipality.", code="does_not_exist")
         if report.status != AuditReport.Status.DRAFT:
             raise serializers.ValidationError(
-                "Recommendations can only be added while the report is a draft."
+                "Recommendations can only be added while the report is a draft.", code="report_locked"
             )
         return report
 

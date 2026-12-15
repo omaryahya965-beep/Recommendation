@@ -77,11 +77,13 @@ class NavCountsView(APIView):
 
 
 def _completion_rate(completed, open_count):
-    """Whole percent of assigned cases closed, rounded down: never 100 while one is open."""
+    """Whole percent of assigned cases closed (closed / assigned), rounded to
+    the nearest (D36: 1 of 6 is 17%), but never 100 while one is open."""
     total = completed + open_count
     if not total:
         return 0
-    return (completed * 100) // total
+    rate = (completed * 200 + total) // (2 * total)
+    return min(rate, 99) if open_count else rate
 
 
 class TeamWorkloadView(APIView):
@@ -180,6 +182,8 @@ class TeamWorkloadView(APIView):
                 "awaiting_head_review": row.get("awaiting_head_review", 0),
                 "in_review": row.get("in_review", 0),
                 "completed": completed.get(employee.id, 0),
+                # The one denominator of the card (D36): closed + open.
+                "assigned": completed.get(employee.id, 0) + row.get("open", 0),
                 "completion_rate": _completion_rate(completed.get(employee.id, 0), row.get("open", 0)),
                 "nearest_deadline": row["nearest"].isoformat() if row.get("nearest") else None,
                 "items": RecommendationListSerializer(items, many=True, context={"request": request}).data,

@@ -9,7 +9,7 @@ import { AIPanel } from "@/components/ai/AIPrimitives";
 import { RecommendationTable } from "@/components/RecommendationTable";
 import { Skeleton } from "@/components/ui/EmptyState";
 import { aiInsightsPath, aiInsightsQueryKey, AI_INSIGHTS_STALE_MS, uiLanguage } from "@/lib/ai";
-import { api } from "@/lib/api";
+import { api, loadAuth } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { T, useI18n } from "@/lib/i18n";
 import type { AIDashboardInsights, RecommendationListItem, Role } from "@/lib/types";
@@ -42,7 +42,7 @@ export function AIIntelligence({
   const lang = uiLanguage();
   const [open, setOpen] = useState<string | null>(null);
   const { data, isLoading, isError, isFetching } = useQuery({
-    queryKey: aiInsightsQueryKey(role, lang),
+    queryKey: aiInsightsQueryKey(role, loadAuth()?.user.id ?? null, lang),
     queryFn: () => api<AIDashboardInsights>(aiInsightsPath(lang)),
     staleTime: AI_INSIGHTS_STALE_MS,
     gcTime: 30 * 60_000,

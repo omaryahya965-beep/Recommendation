@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from apps.accounts.serializers import UserSerializer
 from apps.core.limits import NOTE_MAX
+from apps.workflow.criteria import ANSWERS, CRITERIA
 from apps.core.files import validate_stored_name
 
 from .models import (
@@ -91,11 +92,18 @@ class ManagementResponseSerializer(serializers.ModelSerializer):
 
 class ApprovalRecordSerializer(serializers.ModelSerializer):
     approved_by_detail = UserSerializer(source="approved_by", read_only=True)
+    # "approved" | "closed" | "reopened" | "returned" (D26).
+    outcome = serializers.SerializerMethodField()
 
     class Meta:
         model = ApprovalRecord
-        fields = ["id", "approval_type", "approved_by", "approved_by_detail", "notes", "created_at"]
+        fields = ["id", "approval_type", "approved_by", "approved_by_detail", "notes", "outcome", "created_at"]
         read_only_fields = fields
+
+    def get_outcome(self, obj):
+        from apps.workflow.presentation import approval_outcome
+
+        return approval_outcome(obj, obj.recommendation)
 
 
 class EvidenceSerializer(serializers.ModelSerializer):
@@ -256,6 +264,17 @@ class VerifyInputSerializer(serializers.Serializer):
     # both audit-trail entries are still written.
     send_to_council = serializers.BooleanField(required=False, default=False)
     closure_notes = serializers.CharField(required=False, allow_blank=True, max_length=NOTE_MAX)
+    # D19: the six criteria, {criterion: "yes" | "no" | "na"}. The service
+    # decides which answers each decision needs.
+    criteria = serializers.DictField(
+        child=serializers.ChoiceField(choices=ANSWERS), required=False, default=dict
+    )
+
+    def validate_criteria(self, value):
+        unknown = sorted(set(value) - set(CRITERIA))
+        if unknown:
+            raise serializers.ValidationError(f"Unknown criteria: {', '.join(unknown)}.", code="invalid")
+        return value
 
     def validate(self, attrs):
         if attrs.get("send_to_council") and attrs["decision"] != VerificationDecision.Decision.SUFFICIENT:

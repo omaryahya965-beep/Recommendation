@@ -3,6 +3,7 @@
 import { messageFromErrorBody, type ApiErrorBody } from "./errors";
 import { currentT } from "./i18n/messages";
 import type { Role, User } from "./types";
+import { loginUrl } from "./redirect";
 
 function resolveApiBase(): string {
   const fromEnv = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/$/, "");
@@ -186,7 +187,10 @@ export async function api<T>(
   if (res.status === 401 && token) {
     token = await tryRefresh();
     if (token) res = await doFetch(token);
-    else if (typeof window !== "undefined") window.location.replace("/login");
+    else if (typeof window !== "undefined") {
+      // D27: the expired session comes back to the page it was on.
+      window.location.replace(loginUrl(`${window.location.pathname}${window.location.search}`));
+    }
   }
 
   if (!res.ok) {

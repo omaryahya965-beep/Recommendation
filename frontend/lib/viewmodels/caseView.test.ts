@@ -220,3 +220,52 @@ describe("history", () => {
     ]);
   });
 });
+
+describe("council reopen supersedes closure (D26)", () => {
+  const council = user(9, "عضو المجلس");
+  const plan = {
+    status: "approved",
+    target_date: "2026-03-01",
+    steps: [
+      { id: 1, is_done: true, progress_percent: 100 },
+      { id: 2, is_done: true, progress_percent: 100 },
+    ],
+  };
+  const closure = (id: number, outcome: string, at: string) => ({
+    id, approval_type: "closure_council", approved_by_detail: council, notes: "", outcome, created_at: at,
+  });
+
+  it("names the reopen, not an approved closure, and is not 100% while the request is open", () => {
+    const rec = detail({
+      status: "reopened",
+      action_plan: plan as never,
+      approvals: [closure(1, "reopened", "2026-04-01T08:00:00Z")] as never,
+      workflow: { outstanding_request: { source: "council" } } as never,
+    });
+    const parts = casePeople(rec).map((person) => person.part);
+    expect(parts).toContain("reopener");
+    expect(parts).not.toContain("closer");
+    expect(sectionFacts(rec).progress).toBe(67);
+  });
+
+  it("closed again: the latest decision is the closure and completion is 100", () => {
+    const rec = detail({
+      status: "closed",
+      action_plan: plan as never,
+      approvals: [closure(1, "reopened", "2026-04-01T08:00:00Z"), closure(2, "closed", "2026-05-01T08:00:00Z")] as never,
+    });
+    expect(casePeople(rec).filter((person) => person.part === "closer")).toHaveLength(1);
+    expect(casePeople(rec).map((person) => person.part)).not.toContain("reopener");
+    expect(sectionFacts(rec).progress).toBe(100);
+  });
+
+  it("resubmitted after a reopen counts the work as done again", () => {
+    const rec = detail({
+      status: "pending_head_review",
+      action_plan: plan as never,
+      approvals: [closure(1, "reopened", "2026-04-01T08:00:00Z")] as never,
+      workflow: { outstanding_request: { source: "council" } } as never,
+    });
+    expect(sectionFacts(rec).progress).toBe(100);
+  });
+});
